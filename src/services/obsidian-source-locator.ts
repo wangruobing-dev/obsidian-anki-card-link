@@ -47,38 +47,47 @@ export class ObsidianSourceLocator {
 			);
 		}
 		const indexedPath = this.index.get(request.uid)?.path;
-		const file = this.host.getFile(request.filePath)
-			?? (indexedPath === undefined ? undefined : this.host.getFile(indexedPath));
-		if (file === undefined) {
-			throw new AnkiCardLinkError(
-				'SOURCE_FILE_NOT_FOUND',
-				'The source file was not found at the URI path or in the local card index.',
-			);
+		// Try literal + first: after protocol decoding it can also be a real filename character.
+		const candidatePaths = new Set([
+			request.filePath,
+			...(indexedPath === undefined ? [] : [indexedPath]),
+			request.filePath.replaceAll('+', ' '),
+		]);
+		let firstExistingPath: string | undefined;
+		for (const path of candidatePaths) {
+			const file = this.host.getFile(path);
+			if (file === undefined) continue;
+			firstExistingPath ??= file.path;
+			const markdown = await this.host.readFile(file);
+			const matches = findCardsByUid(markdown, request.uid, this.syntax);
+			if (matches.length === 0) continue;
+			if (matches.length > 1) {
+				throw new AnkiCardLinkError('DUPLICATE_CARD_UID', `More than one card in ${file.path} uses UID ${request.uid}.`);
+			}
+			const card = matches[0];
+			if (card === undefined) {
+				throw new AnkiCardLinkError('SOURCE_POSITION_FAILED', 'The source card position could not be determined.');
+			}
+			const targetLine = card.type === 'cloze' ? card.contentStartLine : card.startLine;
+			const editor = await this.host.openFile(file);
+			if (editor === undefined) {
+				return { path: file.path, line: targetLine, positioned: false };
+			}
+			try {
+				const position = { line: targetLine, ch: 0 };
+				editor.setCursor(position);
+				editor.scrollIntoView({ from: position, to: position }, true);
+				return { path: file.path, line: targetLine, positioned: true };
+			} catch (error) {
+				throw new AnkiCardLinkError('SOURCE_POSITION_FAILED', 'The file was opened, but the card position could not be shown.', { cause: error });
+			}
 		}
-		const markdown = await this.host.readFile(file);
-		const matches = findCardsByUid(markdown, request.uid, this.syntax);
-		if (matches.length === 0) {
-			throw new AnkiCardLinkError('CARD_UID_NOT_FOUND', `Card UID ${request.uid} was not found in ${file.path}.`);
+		if (firstExistingPath !== undefined) {
+			throw new AnkiCardLinkError('CARD_UID_NOT_FOUND', `Card UID ${request.uid} was not found in ${firstExistingPath}.`);
 		}
-		if (matches.length > 1) {
-			throw new AnkiCardLinkError('DUPLICATE_CARD_UID', `More than one card in ${file.path} uses UID ${request.uid}.`);
-		}
-		const card = matches[0];
-		if (card === undefined) {
-			throw new AnkiCardLinkError('SOURCE_POSITION_FAILED', 'The source card position could not be determined.');
-		}
-		const targetLine = card.type === 'cloze' ? card.contentStartLine : card.startLine;
-		const editor = await this.host.openFile(file);
-		if (editor === undefined) {
-			return { path: file.path, line: targetLine, positioned: false };
-		}
-		try {
-			const position = { line: targetLine, ch: 0 };
-			editor.setCursor(position);
-			editor.scrollIntoView({ from: position, to: position }, true);
-			return { path: file.path, line: targetLine, positioned: true };
-		} catch (error) {
-			throw new AnkiCardLinkError('SOURCE_POSITION_FAILED', 'The file was opened, but the card position could not be shown.', { cause: error });
-		}
+		throw new AnkiCardLinkError(
+			'SOURCE_FILE_NOT_FOUND',
+			'The source file was not found at the URI path or in the local card index.',
+		);
 	}
 }

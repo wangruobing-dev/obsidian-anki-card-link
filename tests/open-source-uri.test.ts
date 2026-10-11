@@ -3,6 +3,26 @@ import { buildOpenObsidianUri, parseOpenObsidianProtocolParams, parseOpenObsidia
 
 describe('Anki to Obsidian source URI', () => {
 	it.each([
+		['若冰的 知识库', '程序/java小技巧/MD5 base64 hex的区别.md'],
+		['Vault + #1 & 2%', 'folder/a + b#c&d%20.md'],
+	])('preserves vault %s and path %s through Obsidian protocol decoding', (vaultName, filePath) => {
+		const uri = buildOpenObsidianUri({ vaultName, filePath, uid: 'acl-1234abcd' });
+		// Obsidian decodes percent escapes, but does not decode form-encoded + as space.
+		const query = uri.slice(uri.indexOf('?') + 1);
+		const params = Object.fromEntries(query.split('&').map((pair) => {
+			const separator = pair.indexOf('=');
+			return [decodeURIComponent(pair.slice(0, separator)), decodeURIComponent(pair.slice(separator + 1))];
+		}));
+		expect(parseOpenObsidianProtocolParams(params)).toEqual({ version: 2, vaultName, filePath, uid: 'acl-1234abcd' });
+	});
+
+	it('preserves literal plus signs in already decoded protocol parameters', () => {
+		expect(parseOpenObsidianProtocolParams({
+			v: '2', vault: 'Vault+Name', filePath: 'folder/C++.md', uid: 'acl-1234abcd',
+		})).toMatchObject({ vaultName: 'Vault+Name', filePath: 'folder/C++.md' });
+	});
+
+	it.each([
 		['若冰的知识库', '测试/中文 文件.md'],
 		['Vault #1 & 2%', 'folder/a#b&c%20.md'],
 	])('round-trips vault %s and path %s', (vaultName, filePath) => {

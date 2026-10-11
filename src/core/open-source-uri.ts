@@ -27,7 +27,8 @@ export function buildOpenObsidianUri(input: BuildOpenObsidianUriInput): string {
 		[SOURCE_FILE_PARAM]: normalizeFilePath(input.filePath),
 		uid: input.uid,
 	});
-	return `obsidian://${OPEN_OBSIDIAN_PROTOCOL_ACTION}?${params.toString()}`;
+	// Obsidian uses decodeURIComponent, which leaves form-encoded spaces (+) intact.
+	return `obsidian://${OPEN_OBSIDIAN_PROTOCOL_ACTION}?${params.toString().replaceAll('+', '%20')}`;
 }
 
 export function parseOpenObsidianProtocolParams(
