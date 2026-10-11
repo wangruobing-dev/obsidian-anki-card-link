@@ -83,6 +83,10 @@ Complete this checklist before publishing the next version. Record the Obsidian,
 - [ ] The recommended Anki template shows only a friendly button, not the raw URI.
 - [ ] Clicking a v2 `ObsidianURI` opens the correct Vault and file.
 - [ ] The generated URI contains `vault=` and `filePath=`, does not contain the reserved `path=` parameter, and does not show `Vault not found`.
+- [ ] Vault names and file paths with spaces use `%20`; Chinese, literal `+`, `&`, `#`, and `%` survive protocol routing, including cold start.
+- [ ] An existing v2 URI with `+` for filename spaces still opens and positions the correct UID without a local index or resynchronization.
+- [ ] When literal-plus and space filenames coexist, the URI path takes priority only if it contains the requested UID; otherwise the index and then the space fallback are tried. No unrelated file opens, and duplicate UIDs still report an error.
+- [ ] Resynchronizing a legacy space URI updates the existing note to `%20`, preserving its note/card IDs and review history.
 - [ ] The cursor and viewport move to the card content start, not the button.
 - [ ] A renamed file and renamed folder are found through the local index.
 - [ ] Deleting a file removes its indexed entries; a stale path plus stale index shows a useful error.

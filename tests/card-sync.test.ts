@@ -288,6 +288,24 @@ describe('vault deck synchronization', () => {
 });
 
 describe('card synchronization', () => {
+	it('resynchronizes a legacy space URI on the same note without creating another note', async () => {
+		const client = new FakeAnkiClient();
+		client.noteInfoById.set(20, {
+			...note(20),
+			fields: {
+				Title: { order: 0, value: 'Cards' },
+				Front: { order: 1, value: '<h1>a b</h1>Front' },
+				Back: { order: 2, value: 'Back' },
+				Hint: { order: 3, value: '' },
+				ObsidianURI: { order: 4, value: 'obsidian://anki-card-link-open?v=2&vault=vault&filePath=a+b.md&uid=acl-1234abcd' },
+			},
+		});
+		await expect(service(client).sync(basicInput({ noteIdHint: 20, filePath: 'a b.md' }))).resolves.toEqual({ status: 'updated', noteId: 20 });
+		expect(client.updatedNotes[0]?.fields.ObsidianURI).toBe('obsidian://anki-card-link-open?v=2&vault=vault&filePath=a%20b.md&uid=acl-1234abcd');
+		expect(client.updatedNotes[0]?.id).toBe(20);
+		expect(client.createdNotes).toHaveLength(0);
+	});
+
 	it('creates an unlinked card with a plugin-owned URI', async () => {
 		const client = new FakeAnkiClient();
 		await expect(service(client).sync(basicInput())).resolves.toEqual({ status: 'created', noteId: 100 });
