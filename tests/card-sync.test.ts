@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
-import { getCardTitle, parseCardBlock } from '../src/core/card-parser';
+import { getCardTitle, parseCardBlock, parseCards } from '../src/core/card-parser';
 import { DEFAULT_SETTINGS } from '../src/settings';
+import { buildCardLink, ensureCardLink } from '../src/core/card-link';
 import { CardSyncService, type AnkiSyncClient, type CardSyncInput } from '../src/services/card-sync';
 import type { AnkiNoteInfo, AnkiNoteInput } from '../src/services/anki-connect';
 import type { AnkiCardLinkSettings } from '../src/types';
@@ -451,6 +452,25 @@ describe('card synchronization', () => {
 		expect(client.createdNotes[0]?.fields.OptionA).toBe('A');
 		expect(client.createdNotes[0]?.fields.OptionB).toBe('B');
 		expect(client.createdNotes[0]?.fields.Back).toBe('解析');
+	});
+
+	it('updates the existing choice with explanations appended after its button', async () => {
+		const client = new FakeAnkiClient();
+		const sync = service(client);
+		const source = '### 题目【A】\n- 甲\n- 乙\n第一段';
+		await sync.sync(basicInput({ card: parseCardBlock(source)! }));
+		const edited = `${source}\n\n${buildCardLink(100, 'acl-1234abcd', 'Open')}\n\n#### 详细解析\n新增段落\n\n---\n后续说明`;
+		const card = parseCards(edited)[0]!;
+		await expect(sync.sync(basicInput({ card, noteIdHint: card.noteId }))).resolves.toEqual({ status: 'updated', noteId: 100 });
+		const back = client.updatedNotes[0]?.fields.Back;
+		expect(back).toContain('第一段');
+		expect(back).toContain('详细解析');
+		expect(back).toContain('新增段落');
+		expect(back).not.toContain('obsidian://anki-card-link');
+		expect(back).not.toContain('后续说明');
+		const linked = ensureCardLink(edited, card, { uid: 'acl-1234abcd', noteId: 100 }, 'Open');
+		await expect(sync.sync(basicInput({ card: parseCards(linked)[0]!, noteIdHint: 100 }))).resolves.toEqual({ status: 'skipped', reason: 'NO_CHANGES' });
+		expect(client.createdNotes).toHaveLength(1);
 	});
 
 	it.each([

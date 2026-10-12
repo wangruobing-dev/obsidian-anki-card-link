@@ -111,9 +111,13 @@ Multiple-choice cards use a level-three heading followed by 2–7 consecutive on
 - Option D
 **Explanation:**
 A, C, and D are correct.
+
+Another explanation paragraph remains part of this card.
+
+---
 ```
 
-Use `【B】` for single choice and forms such as `【A,C,D】`, `【ACD】`, `【A C D】`, or `【A、C、D】` for multiple choice. A valid A–G answer marker may appear anywhere in the level-three heading, and normal question text before and after it is preserved. The question and options may have at most one blank line between them; options cannot span multiple lines. Back starts immediately after the final option and stops at the first blank line. Back may be empty. The answer marker is replaced with `【　】` in Anki Front, while the original OptionA–OptionG order is preserved. Anki templates, not this plugin, are responsible for shuffling and answer feedback.
+Use `【B】` for single choice and forms such as `【A,C,D】`, `【ACD】`, `【A C D】`, or `【A、C、D】` for multiple choice. A valid A–G answer marker may appear anywhere in the level-three heading, and normal question text before and after it is preserved. The question and options may have at most one blank line between them; options must be consecutive and cannot span multiple lines. Back contains the content after the final option, including blank lines and other heading levels, until the next level-three heading, a standalone `---` (surrounding whitespace allowed), or the end of the file. These boundaries inside fenced code remain content. Back may be empty. Without an end marker, subsequent text belongs to this card. Explicit Cloze regions remain protected. Generated Anki buttons identify the card without ending it; their lines are excluded from Back and synchronization moves the button after all explanations. The answer marker is replaced with `【　】` in Anki Front, while the original OptionA–OptionG order is preserved. Anki templates, not this plugin, are responsible for shuffling and answer feedback.
 
 The synchronized title is the vault-relative Markdown file path without `.md`, for example `test/Calculation.md` becomes `test/Calculation`. Inline Markdown formatting is converted to Anki HTML: `**bold**` remains bold, while backticks around inline code are removed and the code style is preserved.
 

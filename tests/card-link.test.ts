@@ -5,6 +5,23 @@ import { parseCards } from '../src/core/card-parser';
 import { CLOZE_REGION_END, CLOZE_REGION_MARKER, CLOZE_REGION_START } from '../src/core/cloze-region';
 
 describe('card links in Markdown', () => {
+	it('preserves fenced links while removing duplicate buttons with the same identity', () => {
+		const link = buildCardLink(100, 'acl-1234abcd', 'Open');
+		const source = `### 题目【A】\n- 甲\n- 乙\n\n${link}\n\n~~~markdown\n${link}\n### 示例\n---\n~~~\n\n${link}\n\n---`;
+		const linked = ensureCardLink(source, parseCards(source)[0]!, { uid: 'acl-1234abcd', noteId: 100 }, 'Open');
+		expect(linked).toContain(`~~~markdown\n${link}\n### 示例\n---\n~~~\n\n${link}\n\n---`);
+		expect(linked.match(/obsidian:\/\/anki-card-link/gu)).toHaveLength(2);
+		expect(ensureCardLink(linked, parseCards(linked)[0]!, { uid: 'acl-1234abcd', noteId: 100 }, 'Open')).toBe(linked);
+	});
+	it.each(['---', '### 下一章节'])('moves a choice button after appended explanations before %s', (boundary) => {
+		const link = buildCardLink(100, 'acl-1234abcd', 'Open');
+		const source = `### 题目【A】\n- 甲\n- 乙\n第一段\n\n${link}\n\n新增解析\n\n${boundary}\n保留内容`;
+		const card = parseCards(source)[0]!;
+		expect(card).toMatchObject({ uid: 'acl-1234abcd', noteId: 100 });
+		const linked = ensureCardLink(source, card, { uid: 'acl-1234abcd', noteId: 100 }, 'Open');
+		expect(linked).toBe(`### 题目【A】\n- 甲\n- 乙\n第一段\n\n\n新增解析\n\n${link}\n\n${boundary}\n保留内容`);
+		expect(ensureCardLink(linked, parseCards(linked)[0]!, { uid: 'acl-1234abcd', noteId: 100 }, 'Open')).toBe(linked);
+	});
 	it.each(['打开对应 Anki 卡片', 'Open corresponding Anki card', '我的自定义按钮'])('recognizes a %s label from the URL', (label) => {
 		const parsed = parseCardLinkLine(`[${label}](obsidian://anki-card-link?v=2&value=100&type=nid&uid=acl-1234abcd)`);
 		expect(parsed).toMatchObject({ label, noteId: 100, uid: 'acl-1234abcd', version: 2 });

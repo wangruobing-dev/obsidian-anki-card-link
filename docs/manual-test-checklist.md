@@ -65,7 +65,8 @@ Complete this checklist before publishing the next version. Record the Obsidian,
 - [ ] Title uses the vault-relative file path without `.md`, for example `test/Calculation`.
 - [ ] Bold and inline-code Markdown render with their original styles in Anki without visible `**` or backtick markers.
 - [ ] Choice cards with 2 and 7 options synchronize; fewer than 2, more than 7, duplicate/invalid/out-of-range answers, and empty options show understandable errors.
-- [ ] Choice Back stops at the first blank line and may be empty; the cursor can sync from the question, any option, Back, or the existing button.
+- [ ] Choice Back spans blank lines and other heading levels, stopping before the next level-three heading, standalone `---`, or end of file; fenced boundary examples remain content and Back may be empty. The cursor can sync from the question, any option, any explanation paragraph, or the existing button.
+- [ ] Append explanations after an existing choice button, sync, and confirm the button moves after the complete explanation while retaining UID/note ID. Repeated sync leaves one button; reading masks skip that button, trailing blanks, the divider, and the next card.
 - [ ] Changing a synchronized choice card from 7 options to 4 clears OptionE, OptionF, and OptionG in Anki.
 - [ ] A Wiki image in a choice option is uploaded as binary Anki media and rendered through an `<img>` field value.
 - [ ] A choice-like heading inside a fenced code block and an ordinary `###` heading/list are not synchronized.

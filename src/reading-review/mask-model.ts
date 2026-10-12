@@ -1,6 +1,7 @@
 import { parseCardsForReadingReview, type ParsedCard } from '../core/card-parser';
 import type { CardSyntax } from '../core/card-syntax';
 import { getFencedLines } from '../core/markdown-fence';
+import { parseCardLinkLine } from '../core/card-link';
 
 export type ReadingReviewMaskKind = 'cloze' | 'back';
 
@@ -62,6 +63,41 @@ export function createMaskStates(masks: readonly ReadingReviewMask[]): ReadingRe
 	return masks.map(({ id, kind }) => ({ id, kind, revealed: false }));
 }
 
+/** Choice explanations can span several independently rendered Markdown sections. */
+export function getReadingReviewMasksForSection(
+	masks: readonly ReadingReviewMask[],
+	markdown: string,
+	section: { lineStart: number; lineEnd: number },
+): ReadingReviewMask[] {
+	const lines = markdown.split(/\r?\n/u);
+	return masks.flatMap((mask) => {
+		if (mask.startLine >= section.lineStart && mask.endLine <= section.lineEnd) {
+			return [mask];
+		}
+		if (mask.cardType !== 'choice' || mask.kind !== 'back') {
+			return [];
+		}
+		let startLine = Math.max(mask.startLine, section.lineStart);
+		let endLine = Math.min(mask.endLine, section.lineEnd);
+		while (startLine <= endLine && (lines[startLine] ?? '').trim().length === 0) startLine += 1;
+		while (endLine >= startLine && (lines[endLine] ?? '').trim().length === 0) endLine -= 1;
+		if (startLine > endLine) {
+			return [];
+		}
+		const answer = lines.slice(startLine, endLine + 1).join('\n');
+		return [{
+			...mask,
+			id: `${mask.id}-section-${startLine}-${endLine}`,
+			startLine,
+			endLine,
+			startColumn: 0,
+			endColumn: (lines[endLine] ?? '').length,
+			answer,
+			matchText: answer,
+		}];
+	});
+}
+
 export function revealNextMask(
 	states: readonly ReadingReviewMaskState[],
 	kind: ReadingReviewMaskKind,
@@ -103,7 +139,24 @@ function buildCardMasks(markdown: string, card: ParsedCard, cardIndex: number): 
 			});
 		}
 		if (card.back.length > 0 && card.backStartLine !== undefined) {
-			masks.push(buildBackMask(card, cardIndex, card.backStartLine, 0));
+			const lines = markdown.split(/\r?\n/u);
+			const fencedLines = getFencedLines(lines);
+			let segmentStart = card.backStartLine;
+			for (let line = segmentStart; line <= card.contentEndLine + 1; line += 1) {
+				if (line <= card.contentEndLine && (fencedLines.has(line) || parseCardLinkLine(lines[line] ?? '') === undefined)) {
+					continue;
+				}
+				let segmentEnd = line - 1;
+				while (segmentStart <= segmentEnd && (lines[segmentStart] ?? '').trim().length === 0) segmentStart += 1;
+				while (segmentEnd >= segmentStart && (lines[segmentEnd] ?? '').trim().length === 0) segmentEnd -= 1;
+				if (segmentStart <= segmentEnd) {
+					const back = lines.slice(segmentStart, segmentEnd + 1).join('\n');
+					const mask = buildBackMask({ ...card, back, contentEndLine: segmentEnd }, cardIndex, segmentStart, 0);
+					mask.id += `-${segmentStart}`;
+					masks.push(mask);
+				}
+				segmentStart = line + 1;
+			}
 		}
 		return masks;
 	}

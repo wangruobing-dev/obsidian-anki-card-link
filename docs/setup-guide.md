@@ -250,7 +250,8 @@ A, C, and D are correct.
 - The question must be a level-three heading beginning with `### `. A valid full-width A–G answer marker such as `【B】` or `【A,C,D】` may appear anywhere in the heading; normal question text before and after the marker is preserved, and the marker becomes `【　】` in Anki Front.
 - Use `【B】` for single choice. Multiple-choice answers may use `【A,C,D】`, `【ACD】`, `【A C D】`, `【A、C、D】`, or Chinese commas.
 - Add 2–7 consecutive `- ` list items. The question and first option may have at most one blank line. Task-list items and multi-line options are not supported.
-- Back starts on the line immediately after the last option and stops at the first blank line, next heading, generated Anki button, or end of file. Back may be empty.
+- Back contains all content after the last option until the next level-three heading, a standalone `---` (surrounding whitespace allowed), or end of file. Internal blank lines and other heading levels are preserved; fenced boundaries remain content. Explicit Cloze regions remain protected. Back may be empty. Without an end marker, subsequent text belongs to the card.
+- Generated Anki buttons retain UID and note ID without ending the card or entering Back. Text appended after a button remains explanation content; synchronization moves the button to the end of the card, before the next boundary.
 - `Title` is the vault-relative Markdown file path without `.md`, for example `test/Calculation`.
 - Anki `Front` replaces the answer marker with `【　】`. OptionA–OptionG keep their original Markdown order. `CorrectAnswer` uses the original IDs, for example `B` or `A,C,D`.
 - Inline Markdown is converted to Anki HTML. Bold, italic, strikethrough, and inline-code styling is preserved without displaying Markdown markers such as `**` or backticks.

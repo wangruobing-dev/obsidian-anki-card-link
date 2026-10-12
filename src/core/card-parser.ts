@@ -89,7 +89,7 @@ const CHOICE_HEADING = /^\s{0,3}###\s+(.*?)\s*【([^】]*)】(.*?)\s*$/u;
 const CHOICE_OPTION = /^\s{0,3}-[ \t]+(.+)$/u;
 const CHOICE_OPTION_PREFIX = /^\s{0,3}-[ \t]*(.*)$/u;
 const TASK_LIST_OPTION = /^\s{0,3}-[ \t]+\[[ xX]\](?:[ \t]+|$)/u;
-const MARKDOWN_HEADING = /^\s{0,3}#{1,6}\s+/u;
+const CHOICE_BOUNDARY_HEADING = /^\s{0,3}###(?:\s+|$)/u;
 const CHOICE_IDS = ['A', 'B', 'C', 'D', 'E', 'F', 'G'] as const;
 
 export function parseCards(markdown: string, syntax: CardSyntax = DEFAULT_CARD_SYNTAX): ParsedCard[] {
@@ -493,7 +493,7 @@ function findChoiceCandidates(
 		if (heading === null) {
 			continue;
 		}
-		const candidate = parseChoiceCandidate(lines, startLine, heading);
+		const candidate = parseChoiceCandidate(lines, startLine, heading, fencedLines, excludedRanges);
 		if (excludedRanges.some((range) => rangesOverlap(candidate, range))) {
 			continue;
 		}
@@ -503,7 +503,13 @@ function findChoiceCandidates(
 	return candidates;
 }
 
-function parseChoiceCandidate(lines: string[], startLine: number, heading: RegExpExecArray): CardParseCandidate {
+function parseChoiceCandidate(
+	lines: string[],
+	startLine: number,
+	heading: RegExpExecArray,
+	fencedLines: ReadonlySet<number>,
+	excludedRanges: readonly LineBlock[],
+): CardParseCandidate {
 	let optionLine = startLine + 1;
 	if ((lines[optionLine] ?? '').trim().length === 0) {
 		optionLine += 1;
@@ -538,18 +544,40 @@ function parseChoiceCandidate(lines: string[], startLine: number, heading: RegEx
 
 	const lastOptionLine = Math.max(startLine, cursor - 1);
 	let contentEndLine = lastOptionLine;
+	let endLine = lastOptionLine;
+	let link: ParsedCardLink | undefined;
+	let conflictingLinks = false;
+	let backStartLine: number | undefined;
+	const backLines: string[] = [];
 	while (cursor < lines.length) {
 		const line = lines[cursor] ?? '';
-		if (line.trim().length === 0 || MARKDOWN_HEADING.test(line) || parseCardLinkLine(line, cursor) !== undefined) {
+		const fenced = fencedLines.has(cursor);
+		if (excludedRanges.some((range) => cursor >= range.startLine && cursor <= range.endLine)
+			|| (!fenced && (CHOICE_BOUNDARY_HEADING.test(line) || line.trim() === '---'))) {
 			break;
 		}
-		contentEndLine = cursor;
+		const currentLink = fenced ? undefined : parseCardLinkLine(line, cursor);
+		if (currentLink !== undefined) {
+			if (link !== undefined && (link.uid !== currentLink.uid || link.noteId !== currentLink.noteId)) {
+				conflictingLinks = true;
+			}
+			link ??= currentLink;
+			endLine = cursor;
+		} else {
+			backLines.push(line);
+			if (line.trim().length > 0) {
+				backStartLine ??= cursor;
+				contentEndLine = cursor;
+				endLine = cursor;
+			}
+		}
 		cursor += 1;
 	}
-	const link = findAttachedChoiceLink(lines, contentEndLine + 1);
-	const endLine = link?.line ?? contentEndLine;
 
 	try {
+		if (conflictingLinks) {
+			throw new AnkiCardLinkError('INVALID_CARD', 'Multiple-choice card contains conflicting Anki links. Separate cards with a level-three heading or standalone ---.');
+		}
 		if (emptyOption) {
 			throw new AnkiCardLinkError('CHOICE_EMPTY_OPTION', 'Multiple-choice option content cannot be empty.');
 		}
@@ -566,10 +594,7 @@ function parseChoiceCandidate(lines: string[], startLine: number, heading: RegEx
 		}
 		const question = (heading[1] ?? '').trim();
 		const trailingText = heading[3] ?? '';
-		const backStartLine = lastOptionLine + 1;
-		const back = contentEndLine >= backStartLine
-			? lines.slice(backStartLine, contentEndLine + 1).join('\n').trim()
-			: '';
+		const back = backLines.join('\n').trim();
 		const card: ParsedChoiceCard = {
 			type: 'choice',
 			startLine,
@@ -594,17 +619,6 @@ function parseChoiceCandidate(lines: string[], startLine: number, heading: RegEx
 		}
 		throw error;
 	}
-}
-
-function findAttachedChoiceLink(lines: string[], startLine: number): ParsedCardLink | undefined {
-	const direct = parseCardLinkLine(lines[startLine] ?? '', startLine);
-	if (direct !== undefined) {
-		return direct;
-	}
-	if ((lines[startLine] ?? '').trim().length === 0) {
-		return parseCardLinkLine(lines[startLine + 1] ?? '', startLine + 1);
-	}
-	return undefined;
 }
 
 function rangesOverlap(left: LineBlock, right: LineBlock): boolean {

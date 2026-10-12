@@ -6,7 +6,7 @@ import {
 	wrapRenderedTextWithMask,
 	type ReadingReviewMaskLabels,
 } from './mask-dom';
-import type { ReadingReviewMaskKind, ReadingReviewModel } from './mask-model';
+import { getReadingReviewMasksForSection, type ReadingReviewMaskKind, type ReadingReviewModel } from './mask-model';
 
 export interface ReadingReviewControllerOptions {
 	sourcePath: string;
@@ -58,7 +58,7 @@ export class ReadingReviewController extends Component {
 		}
 		const masks = section === null
 			? this.options.model.masks
-			: this.options.model.masks.filter((mask) => mask.startLine >= section.lineStart && mask.endLine <= section.lineEnd);
+			: getReadingReviewMasksForSection(this.options.model.masks, this.options.source, section);
 		for (const mask of masks) {
 			if (this.rootEl.querySelector(`[data-acl-review-mask-id="${mask.id}"]`) !== null) {
 				continue;

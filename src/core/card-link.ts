@@ -1,6 +1,6 @@
 import { isCardUid } from './card-identity';
 import type { ParsedCard } from './card-parser';
-import { hasUnclosedCodeFence } from './markdown-fence';
+import { getFencedLines, hasUnclosedCodeFence } from './markdown-fence';
 import { isClozeRegionMarkerLine } from './cloze-region';
 import { buildObsidianUri, OPEN_ANKI_PROTOCOL_ACTION } from './uri-parser';
 import { AnkiCardLinkError } from '../types';
@@ -72,11 +72,18 @@ export function ensureCardLink(
 ): string {
 	const lines = markdown.split(/\r?\n/u);
 	const lineEnding = markdown.includes('\r\n') ? '\r\n' : '\n';
-	const contentLines = card.type === 'cloze' && card.explicitRegion
+	let contentLines = card.type === 'cloze' && card.explicitRegion
 		? lines.slice(card.startLine, (card.clozeRegionEndLine ?? card.contentEndLine) + 1)
 		: card.type === 'cloze'
 			? card.content.split('\n')
-			: lines.slice(card.startLine, card.contentEndLine + 1);
+			: lines.slice(card.startLine, (card.type === 'choice' ? card.endLine : card.contentEndLine) + 1);
+	if (card.type === 'choice') {
+		const fencedLines = getFencedLines(contentLines);
+		contentLines = contentLines.filter((line, index) => fencedLines.has(index) || parseCardLinkLine(line) === undefined);
+		while (contentLines.length > 0 && (contentLines.at(-1) ?? '').trim().length === 0) {
+			contentLines.pop();
+		}
+	}
 	if (card.legacyBlockIdInline && card.legacyBlockId !== undefined) {
 		const lastIndex = contentLines.length - 1;
 		contentLines[lastIndex] = (contentLines[lastIndex] ?? '').replace(

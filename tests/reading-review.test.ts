@@ -4,6 +4,7 @@ import { LOCALIZED_COMMAND_IDS, READING_REVIEW_COMMAND_IDS } from '../src/readin
 import { CLOZE_REGION_END, CLOZE_REGION_MARKER, CLOZE_REGION_START } from '../src/core/cloze-region';
 import {
 	buildReadingReviewModel,
+	getReadingReviewMasksForSection,
 	createMaskStates,
 	hasAnkiCardLinkTag,
 	revealNextMask,
@@ -12,6 +13,27 @@ import {
 } from '../src/reading-review/mask-model';
 
 describe('reading review model', () => {
+	it('covers every rendered section of a multi-paragraph choice explanation', () => {
+		const source = '### 题目【A】\n- 甲\n- 乙\n\n第一段\n\n#### 小标题\n第二段\n\n---';
+		const model = buildReadingReviewModel(source, DEFAULT_CARD_SYNTAX);
+		const first = getReadingReviewMasksForSection(model.masks, source, { lineStart: 4, lineEnd: 4 });
+		const second = getReadingReviewMasksForSection(model.masks, source, { lineStart: 6, lineEnd: 6 });
+		const third = getReadingReviewMasksForSection(model.masks, source, { lineStart: 7, lineEnd: 8 });
+		expect(first).toMatchObject([{ answer: '第一段', startLine: 4, endLine: 4 }]);
+		expect(second).toMatchObject([{ answer: '#### 小标题', startLine: 6, endLine: 6 }]);
+		expect(third).toMatchObject([{ answer: '第二段', startLine: 7, endLine: 7 }]);
+		expect(new Set([...first, ...second, ...third].map((mask) => mask.id)).size).toBe(3);
+		expect(getReadingReviewMasksForSection(model.masks, source, { lineStart: 9, lineEnd: 9 })).toEqual([]);
+	});
+	it('splits choice explanations around an existing button and excludes boundaries', () => {
+		const source = '### 题目【A】\n- 甲\n- 乙\n\n第一段\n\n第二段\n\n[Open](obsidian://anki-card-link?type=nid&value=12&uid=acl-1234abcd&v=2)\n\n新增解析\n\n---\n后续文字';
+		const masks = buildReadingReviewModel(source, DEFAULT_CARD_SYNTAX).masks.filter((mask) => mask.kind === 'back');
+		expect(masks).toMatchObject([
+			{ startLine: 4, endLine: 6, answer: '第一段\n\n第二段' },
+			{ startLine: 10, endLine: 10, answer: '新增解析' },
+		]);
+		expect(new Set(masks.map((mask) => mask.id)).size).toBe(2);
+	});
 	it('does not process an untagged note', () => {
 		expect(shouldProcessReadingReview(true, ['#other'])).toBe(false);
 	});

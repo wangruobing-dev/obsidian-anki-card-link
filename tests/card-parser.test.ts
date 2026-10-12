@@ -136,13 +136,35 @@ describe('card parser', () => {
 		expect(seven).toMatchObject({ type: 'choice', options: ['A', 'B', 'C', 'D', 'E', 'F', 'G'] });
 	});
 
-	it('stops choice Back at a blank line and associates the existing button', () => {
+	it('continues choice Back through blank lines and the existing button', () => {
 		const source = '### 题目【A】？\n- 甲\n- 乙\n解析第一行\n解析第二行\n\n[Open](obsidian://anki-card-link?type=nid&value=12&uid=acl-1234abcd&v=2)\n\n后续内容';
 		const card = parseCards(source)[0];
-		expect(card).toMatchObject({ type: 'choice', back: '解析第一行\n解析第二行', uid: 'acl-1234abcd', linkLine: 6, endLine: 6 });
+		expect(card).toMatchObject({ type: 'choice', back: '解析第一行\n解析第二行\n\n\n后续内容', uid: 'acl-1234abcd', linkLine: 6, endLine: 8 });
 		expect(findCardAtLine(source, 1)?.type).toBe('choice');
 		expect(findCardAtLine(source, 3)?.type).toBe('choice');
 		expect(findCardAtLine(source, 6)?.type).toBe('choice');
+	});
+
+	it.each(['### 普通标题', '---', '  ---  '])('ends a choice before %s', (boundary) => {
+		const source = `### 题目【A】\n- 甲\n- 乙\n\n第一段\n\n#### 小标题\n第二段\n\n${boundary}\n后续内容`;
+		expect(parseCards(source)[0]).toMatchObject({ back: '第一段\n\n#### 小标题\n第二段', backStartLine: 4, contentEndLine: 7 });
+		expect(findCardAtLine(source, 9)).toBeUndefined();
+	});
+
+	it('keeps fenced boundaries and link examples inside a choice explanation', () => {
+		const back = '```markdown\n### 示例【A】\n---\n[Open](obsidian://anki-card-link?type=nid&value=12&uid=acl-1234abcd&v=2)\n```\n\n最后一段';
+		expect(parseCards(`### 题目【A】\n- 甲\n- 乙\n${back}\n---`)).toMatchObject([{ back, uid: undefined }]);
+	});
+
+	it('separates adjacent choices and keeps option lists continuous', () => {
+		expect(parseCards('### 一【A】\n- 甲\n- 乙\n### 二【B】\n- 丙\n- 丁')).toMatchObject([{ back: '' }, { correctAnswers: ['B'] }]);
+		expect(parseCardCandidates('### 一【A】\n- 甲\n\n- 乙')[0]?.error?.code).toBe('CHOICE_TOO_FEW_OPTIONS');
+		expect(parseCards('### 一【A】\n\n\n- 甲\n- 乙')).toHaveLength(0);
+	});
+
+	it('rejects conflicting Anki identities in one choice range', () => {
+		const source = '### 题目【A】\n- 甲\n- 乙\n[One](obsidian://anki-card-link?type=nid&value=12&uid=acl-1234abcd&v=2)\n\n[Two](obsidian://anki-card-link?type=nid&value=13&uid=acl-87654321&v=2)';
+		expect(parseCardCandidates(source)[0]?.error?.code).toBe('INVALID_CARD');
 	});
 
 	it.each([
