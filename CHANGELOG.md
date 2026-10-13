@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.6.4 - 2026-10-13
+
+- Preserve Obsidian `==highlight==` formatting in synchronized Anki HTML without changing the source Markdown.
+- Fix navigation from Anki to Obsidian source files whose names or paths contain spaces.
+- Delimit choice cards with level-three headings or standalone horizontal rules, preserving multi-paragraph explanations and attached Anki links.
+
 ## 1.6.3 - 2026-09-02
 
 - Prefix folder-mapped Anki decks with the vault name, with an optional custom vault deck name. Resync verified notes into the current target deck, including all Cloze sibling cards, while retaining note/card IDs and review history.
