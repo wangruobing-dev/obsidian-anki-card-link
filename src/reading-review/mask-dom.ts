@@ -54,7 +54,7 @@ export function wrapRenderedTextWithMask(
 	mask: ReadingReviewMask,
 	labels: ReadingReviewMaskLabels,
 ): boolean {
-	const exactElement = findExactRenderedElement(root, mask.answer);
+	const exactElement = findImageExplanationElement(root, mask.answer) ?? findExactRenderedElement(root, mask.answer);
 	if (exactElement !== undefined && exactElement !== root) {
 		const shell = createMaskShell(mask, labels, 'div');
 		const content = shell.querySelector<HTMLElement>('.acl-review-mask__content');
@@ -65,9 +65,18 @@ export function wrapRenderedTextWithMask(
 		content.append(exactElement);
 		return true;
 	}
-	const range = findCompactTextRange(root, markdownToRenderedText(mask.answer));
+	const imagePattern = /!\[\[[^\]]+\]\]|!\[[^\]]*\]\([^)]*\)/gu;
+	const images = mask.answer.match(imagePattern);
+	const range = findCompactTextRange(root, markdownToRenderedText(images === null ? mask.answer : mask.answer.replace(imagePattern, '')));
 	if (range === undefined) {
 		return false;
+	}
+	if (images !== null) {
+		const following = Array.from(root.querySelectorAll('img')).filter((image) =>
+			image.closest('.acl-review-mask') === null && (range.endContainer.compareDocumentPosition(image) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
+		const last = following[images.length - 1];
+		if (last === undefined) return false;
+		range.setEndAfter(last.closest('.internal-embed') ?? last);
 	}
 	const shell = createMaskShell(mask, labels, 'span');
 	const content = shell.querySelector<HTMLElement>('.acl-review-mask__content');
@@ -77,6 +86,17 @@ export function wrapRenderedTextWithMask(
 	content.append(range.extractContents());
 	range.insertNode(shell);
 	return true;
+}
+
+function findImageExplanationElement(root: HTMLElement, markdown: string): HTMLElement | undefined {
+	const images = markdown.match(/!\[\[[^\]]+\]\]|!\[[^\]]*\]\([^)]*\)/gu);
+	if (images === null) return undefined;
+	const text = compactText(markdownToRenderedText(markdown.replace(/!\[\[[^\]]+\]\]|!\[[^\]]*\]\([^)]*\)/gu, '')));
+	return Array.from(root.querySelectorAll<HTMLElement>('p, li, div, span, img'))
+		.filter((element) => element.closest('.acl-review-mask') === null
+			&& element.querySelectorAll('img').length + (element.matches('img') ? 1 : 0) === images.length
+			&& compactText(element.textContent) === text)
+		.sort((left, right) => left.querySelectorAll('*').length - right.querySelectorAll('*').length)[0];
 }
 
 export async function createMaskElement(

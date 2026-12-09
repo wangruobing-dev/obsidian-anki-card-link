@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.6.5 - 2026-12-09
+
+- Add an editor review command that masks recognized Basic, Cloze, and Choice answers and explanations, with click-to-reveal behavior.
+- Include images in reading-mode choice explanation masks, including images in list items.
+- Preserve source Markdown and Anki content while using review masks.
+
 ## 1.6.4 - 2026-10-13
 
 - Preserve Obsidian `==highlight==` formatting in synchronized Anki HTML without changing the source Markdown.

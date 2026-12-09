@@ -13,6 +13,7 @@ export const LOCALIZED_COMMAND_IDS = [
 	'cloze-next-number',
 	'cloze-current-number',
 	'insert-cloze-region',
+	'toggle-editor-review',
 	'export-pdf',
 	'export-word',
 	'sync-current-note-to-feishu',

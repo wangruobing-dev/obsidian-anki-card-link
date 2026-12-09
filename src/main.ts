@@ -1,4 +1,4 @@
-import { MarkdownView, Notice, Platform, Plugin, TFile, getAllTags, type Editor, type MarkdownFileInfo } from 'obsidian';
+import { Component, MarkdownRenderer, MarkdownView, Notice, Platform, Plugin, TFile, editorInfoField, getAllTags, type Editor, type MarkdownFileInfo } from 'obsidian';
 import { generateCardUid } from './core/card-identity';
 import { ensureCardLink } from './core/card-link';
 import {
@@ -65,6 +65,8 @@ import { FeishuBatchProgressModal } from './ui/feishu-batch-progress-modal';
 import { FeishuBatchProgressToast } from './ui/feishu-batch-progress-toast';
 import { YoudaoLoginModal } from './ui/youdao-login-modal';
 import { normalizeYoudaoCredentialInput } from './services/youdao-auth';
+import { EditorView } from '@codemirror/view';
+import { clearEditorReview, createEditorReviewExtension, toggleEditorReview } from './reading-review/editor-mask';
 
 export default class AnkiCardLinkPlugin extends Plugin {
 	settings: AnkiCardLinkSettings = DEFAULT_SETTINGS;
@@ -147,6 +149,26 @@ export default class AnkiCardLinkPlugin extends Plugin {
 				.onClick(() => this.openFeishuBatchSync()));
 		}));
 
+		this.registerEditorExtension(createEditorReviewExtension(
+			() => buildCardSyntax(this.settings),
+			(mask, element, view) => {
+				if (mask.renderAsCode) {
+					element.textContent = mask.answer;
+					return;
+				}
+				const path = view.state.field(editorInfoField, false)?.file?.path ?? '';
+				const component = new Component();
+				component.load();
+				void MarkdownRenderer.render(this.app, mask.answer, element, path, component).catch((error: unknown) => this.handleError(error));
+				return () => component.unload();
+			},
+		));
+		this.registerEvent(this.app.workspace.on('file-open', () => {
+			const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+			const element = view?.containerEl.querySelector<HTMLElement>('.cm-editor');
+			const editorView = element === null || element === undefined ? null : EditorView.findFromDOM(element);
+			if (editorView !== null) editorView.dispatch({ effects: clearEditorReview.of(null) });
+		}));
 		this.registerLocalizedCommands();
 		this.registerMarkdownPostProcessor((el, ctx) => processReadingReviewSection(this, this.readingReviewControllers, el, ctx).catch((error) => {
 			this.handleError(error);
@@ -198,6 +220,17 @@ export default class AnkiCardLinkPlugin extends Plugin {
 		this.addCommand({ id: 'cloze-next-number', name: strings.commands.clozeNextNumber, editorCallback: (editor) => this.insertCloze(editor, 'next') });
 		this.addCommand({ id: 'cloze-current-number', name: strings.commands.clozeCurrentNumber, editorCallback: (editor) => this.insertCloze(editor, 'current') });
 		this.addCommand({ id: 'insert-cloze-region', name: strings.commands.insertClozeRegion, editorCallback: (editor) => this.insertClozeRegion(editor) });
+		this.addCommand({
+			id: 'toggle-editor-review',
+			name: strings.commands.toggleEditorReview,
+			editorCallback: (_editor, context) => {
+				if (!(context instanceof MarkdownView)) return;
+				const element = context.containerEl.querySelector<HTMLElement>('.cm-editor');
+				const view = element === null ? null : EditorView.findFromDOM(element);
+				if (view === null) return;
+				view.dispatch({ effects: toggleEditorReview.of(null) });
+			},
+		});
 		this.addCommand({
 			id: 'export-pdf',
 			name: strings.commands.exportPdf,
