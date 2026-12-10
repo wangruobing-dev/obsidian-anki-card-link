@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { getCardTitle, parseCardBlock, parseCards } from '../src/core/card-parser';
 import { DEFAULT_SETTINGS } from '../src/settings';
 import { buildCardLink, ensureCardLink } from '../src/core/card-link';
+import { buildOpenObsidianUri } from '../src/core/open-source-uri';
 import { CardSyncService, type AnkiSyncClient, type CardSyncInput } from '../src/services/card-sync';
 import type { AnkiNoteInfo, AnkiNoteInput } from '../src/services/anki-connect';
 import type { AnkiCardLinkSettings } from '../src/types';
@@ -95,14 +96,42 @@ describe('Markdown link synchronization', () => {
 		await expect(sync.sync(input)).resolves.toEqual({ status: 'created', noteId: 100 });
 		const existing = client.noteInfoById.get(100)!;
 		const originalCards = [...existing.cards];
-		expect(existing.fields[field]?.value).toContain('<mark style="background-color: #f8c1c8; color: #1f1f1f;">内容</mark>');
+		expect(existing.fields[field]?.value).toContain('<mark style="background-color: #fb7b8c; color: #1f1f1f;">内容</mark>');
 
 		const changed = { ...input, card: blueCard, noteIdHint: 100 };
 		await expect(sync.sync(changed)).resolves.toEqual({ status: 'updated', noteId: 100 });
-		expect(existing.fields[field]?.value).toContain('<mark style="background-color: #b5d3f5; color: #1f1f1f;">内容</mark>');
+		expect(existing.fields[field]?.value).toContain('<mark style="background-color: #65b8fa; color: #1f1f1f;">内容</mark>');
 		expect(existing.cards).toEqual(originalCards);
 		await expect(sync.sync(changed)).resolves.toEqual({ status: 'skipped', reason: 'NO_CHANGES' });
 		expect(client.createdNotes).toHaveLength(1);
+		expect(client.updatedNotes).toHaveLength(1);
+	});
+
+	it('refreshes an existing Cloze note with the new palette when Markdown is unchanged', async () => {
+		const client = new FakeAnkiClient();
+		const sync = service(client);
+		const card = parseCardBlock('==默认颜色==\n==🔴红色==\n你好{{c1::答案}}');
+		if (card === null) throw new Error('Test card was not parsed.');
+		const input = basicInput({ card, noteIdHint: 100 });
+		const existing = note(100, 'Enhanced Cloze 2.1 v2', buildOpenObsidianUri(input));
+		existing.fields.Content = {
+			order: 1,
+			value: '<h1>cards</h1><mark style="background-color: #ffeb3b; color: #1f1f1f;">默认颜色</mark><br>'
+				+ '<mark style="background-color: #f8c1c8; color: #1f1f1f;">红色</mark><br>你好{{c1::答案}}',
+		};
+		existing.fields.Note = { order: 2, value: input.title };
+		client.deckByCard.set(1100, 'Default');
+		client.noteInfoById.set(100, existing);
+		const originalCards = [...existing.cards];
+
+		await expect(sync.sync(input)).resolves.toEqual({ status: 'updated', noteId: 100 });
+		expect(existing.fields.Content.value).toBe(
+			'<h1>cards</h1><mark style="background-color: #c5d0dc; color: #1f1f1f;">默认颜色</mark><br>'
+				+ '<mark style="background-color: #fb7b8c; color: #1f1f1f;">红色</mark><br>你好{{c1::答案}}',
+		);
+		expect(existing.cards).toEqual(originalCards);
+		await expect(sync.sync(input)).resolves.toEqual({ status: 'skipped', reason: 'NO_CHANGES' });
+		expect(client.createdNotes).toHaveLength(0);
 		expect(client.updatedNotes).toHaveLength(1);
 	});
 
@@ -117,7 +146,7 @@ describe('Markdown link synchronization', () => {
 		if (card === null) throw new Error('Test card was not parsed.');
 		const input = basicInput({ card });
 		await sync.sync(input);
-		const highlight = '<mark style="background-color: #ffeb3b; color: #1f1f1f;">33</mark>';
+		const highlight = '<mark style="background-color: #c5d0dc; color: #1f1f1f;">33</mark>';
 		const existing = client.noteInfoById.get(100)!;
 		expect(existing.fields[field]?.value).toContain(highlight);
 		existing.fields[field]!.value = existing.fields[field]!.value.replace(highlight, '==33==');

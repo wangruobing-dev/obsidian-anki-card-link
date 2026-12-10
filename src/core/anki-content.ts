@@ -1,14 +1,14 @@
 import { findObsidianImageEmbeds } from './anki-media';
 import { findMarkdownLinks, unescapeMarkdownLinkText } from './markdown-link';
 
-// Obsidian 默认浅色主题的六种颜色以 30% 不透明度叠在白底上。
+// Anki 高亮使用实色背景，在浅色和深色界面中保持区分度。
 const highlightBackgrounds: ReadonlyMap<string, string> = new Map([
-	['🔴', '#f8c1c8'], ['🟥', '#f8c1c8'],
-	['🟠', '#f9d6b3'], ['🟧', '#f9d6b3'],
-	['🟡', '#f6e6b3'], ['🟨', '#f6e6b3'],
-	['🟢', '#b5eaca'], ['🟩', '#b5eaca'],
-	['🔵', '#b5d3f5'], ['🟦', '#b5d3f5'],
-	['🟣', '#d7cbfa'], ['🟪', '#d7cbfa'],
+	['🔴', '#fb7b8c'], ['🟥', '#fb7b8c'],
+	['🟠', '#ff9c47'], ['🟧', '#ff9c47'],
+	['🟡', '#f6de55'], ['🟨', '#f6de55'],
+	['🟢', '#5ed8a2'], ['🟩', '#5ed8a2'],
+	['🔵', '#65b8fa'], ['🟦', '#65b8fa'],
+	['🟣', '#c199f6'], ['🟪', '#c199f6'],
 ]);
 
 /** 将第一版支持的 Markdown 文本转换为安全、简单的 Anki HTML。 */
@@ -153,7 +153,7 @@ function renderNormalMarkdown(markdown: string, imageMedia?: ReadonlyMap<string,
 			const marker = String.fromCodePoint(content.codePointAt(0) ?? 0);
 			const background = highlightBackgrounds.get(marker);
 			const text = background === undefined ? content : content.slice(marker.length);
-			return `<mark style="background-color: ${background ?? '#ffeb3b'}; color: #1f1f1f;">${text}</mark>`;
+			return `<mark style="background-color: ${background ?? '#c5d0dc'}; color: #1f1f1f;">${text}</mark>`;
 		})
 		.replace(/\*\*([^*\n]+)\*\*/gu, '<strong>$1</strong>')
 		.replace(/__([^_\n]+)__/gu, '<strong>$1</strong>')

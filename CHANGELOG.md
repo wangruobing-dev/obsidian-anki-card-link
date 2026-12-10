@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.6.6 - 2026-12-10
+
+- Sync Obsidian's red, orange, yellow, green, blue, and purple highlight markers to Anki, with support for both circle and square markers.
+- Use cool gray for unmarked highlights and more distinct colors for marked highlights in Anki. Resync existing cards to apply the new colors in place.
+
 ## 1.6.5 - 2026-12-09
 
 - Add an editor review command that masks recognized Basic, Cloze, and Choice answers and explanations, with click-to-reveal behavior.
