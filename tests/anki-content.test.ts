@@ -2,7 +2,32 @@ import { describe, expect, it } from 'vitest';
 import { toAnkiHtml } from '../src/core/anki-content';
 
 describe('Anki HTML content conversion', () => {
-	const mark = (text: string): string => `<mark style="background-color: #ffeb3b; color: #1f1f1f;">${text}</mark>`;
+	const mark = (text: string, background = '#ffeb3b'): string => `<mark style="background-color: ${background}; color: #1f1f1f;">${text}</mark>`;
+	it.each([
+		['🔴', '🟥', '红色', '#f8c1c8'],
+		['🟠', '🟧', '橙色', '#f9d6b3'],
+		['🟡', '🟨', '黄色', '#f6e6b3'],
+		['🟢', '🟩', '绿色', '#b5eaca'],
+		['🔵', '🟦', '蓝色', '#b5d3f5'],
+		['🟣', '🟪', '紫色', '#d7cbfa'],
+	])('renders Obsidian color markers %s and %s as the same background', (circle, square, label, background) => {
+		expect(toAnkiHtml(`==${circle}${label}== ==${square}${label}==`))
+			.toBe(`${mark(label, background)} ${mark(label, background)}`);
+	});
+
+	it.each([
+		['==🟣**重点** {{c1::答案}}==', mark('<strong>重点</strong> {{c1::答案}}', '#d7cbfa')],
+		['{{c1::==🔴答案==}}', `{{c1::${mark('答案', '#f8c1c8')}}}`],
+		['[==🔵来源==](https://example.com/==🟢path==)', `<a href="https://example.com/==🟢path==">${mark('来源', '#b5d3f5')}</a>`],
+		['`==🔴原文==` $x==🔵y==$ ==🟢重点==', `<code>==🔴原文==</code> \\(x==🔵y==\\) ${mark('重点', '#b5eaca')}`],
+		['==🔴内容🔵== ==内容🔵== ==🟤棕色== 🔴', `${mark('内容🔵', '#f8c1c8')} ${mark('内容🔵')} ${mark('🟤棕色')} 🔴`],
+		['==🔴==', mark('', '#f8c1c8')],
+		[String.raw`\==🔴原文\==`, '==🔴原文=='],
+		['==🔴未闭合\n内容==', '==🔴未闭合<br>内容=='],
+	])('preserves inline formatting and literal text around color markers: %s', (source, expected) => {
+		expect(toAnkiHtml(source)).toBe(expected);
+	});
+
 	it.each([
 		['111==33==', `111${mark('33')}`],
 		['== 内容 == 和 ==中文==', `${mark(' 内容 ')} 和 ${mark('中文')}`],

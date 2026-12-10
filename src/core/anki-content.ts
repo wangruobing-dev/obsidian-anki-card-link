@@ -1,6 +1,16 @@
 import { findObsidianImageEmbeds } from './anki-media';
 import { findMarkdownLinks, unescapeMarkdownLinkText } from './markdown-link';
 
+// Obsidian 默认浅色主题的六种颜色以 30% 不透明度叠在白底上。
+const highlightBackgrounds: ReadonlyMap<string, string> = new Map([
+	['🔴', '#f8c1c8'], ['🟥', '#f8c1c8'],
+	['🟠', '#f9d6b3'], ['🟧', '#f9d6b3'],
+	['🟡', '#f6e6b3'], ['🟨', '#f6e6b3'],
+	['🟢', '#b5eaca'], ['🟩', '#b5eaca'],
+	['🔵', '#b5d3f5'], ['🟦', '#b5d3f5'],
+	['🟣', '#d7cbfa'], ['🟪', '#d7cbfa'],
+]);
+
 /** 将第一版支持的 Markdown 文本转换为安全、简单的 Anki HTML。 */
 export function toAnkiHtml(markdown: string, imageMedia?: ReadonlyMap<string, string>): string {
 	const lines = markdown.split(/\r?\n/u);
@@ -139,7 +149,12 @@ function renderNormalMarkdown(markdown: string, imageMedia?: ReadonlyMap<string,
 
 	let html = escapeHtml(parts.join(''))
 		// 只处理同一行的成对标记，代码、公式和链接地址已由占位符保护。
-		.replace(/(?<!=)==(?!=)([^\n\u2028]+?)(?<!=)==(?!=)/gu, '<mark style="background-color: #ffeb3b; color: #1f1f1f;">$1</mark>')
+		.replace(/(?<!=)==(?!=)([^\n\u2028]+?)(?<!=)==(?!=)/gu, (_match, content: string) => {
+			const marker = String.fromCodePoint(content.codePointAt(0) ?? 0);
+			const background = highlightBackgrounds.get(marker);
+			const text = background === undefined ? content : content.slice(marker.length);
+			return `<mark style="background-color: ${background ?? '#ffeb3b'}; color: #1f1f1f;">${text}</mark>`;
+		})
 		.replace(/\*\*([^*\n]+)\*\*/gu, '<strong>$1</strong>')
 		.replace(/__([^_\n]+)__/gu, '<strong>$1</strong>')
 		.replace(/~~([^~\n]+)~~/gu, '<s>$1</s>')

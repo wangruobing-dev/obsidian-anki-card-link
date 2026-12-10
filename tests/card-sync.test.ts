@@ -81,6 +81,32 @@ function service(client: FakeAnkiClient, settings: Partial<AnkiCardLinkSettings>
 
 describe('Markdown link synchronization', () => {
 	it.each([
+		['问题\n?\n==🔴内容==', 'Back'],
+		['==🔴内容==\n你好{{c1::111}}', 'Content'],
+		['### 题目【B】\n- A\n- ==🔴内容==', 'OptionB'],
+	])('updates an existing card once when only the highlight color changes: %s', async (source, field) => {
+		const client = new FakeAnkiClient();
+		const sync = service(client);
+		const redCard = parseCardBlock(source);
+		const blueCard = parseCardBlock(source.replace('🔴', '🔵'));
+		if (redCard === null || blueCard === null) throw new Error('Test card was not parsed.');
+
+		const input = basicInput({ card: redCard });
+		await expect(sync.sync(input)).resolves.toEqual({ status: 'created', noteId: 100 });
+		const existing = client.noteInfoById.get(100)!;
+		const originalCards = [...existing.cards];
+		expect(existing.fields[field]?.value).toContain('<mark style="background-color: #f8c1c8; color: #1f1f1f;">内容</mark>');
+
+		const changed = { ...input, card: blueCard, noteIdHint: 100 };
+		await expect(sync.sync(changed)).resolves.toEqual({ status: 'updated', noteId: 100 });
+		expect(existing.fields[field]?.value).toContain('<mark style="background-color: #b5d3f5; color: #1f1f1f;">内容</mark>');
+		expect(existing.cards).toEqual(originalCards);
+		await expect(sync.sync(changed)).resolves.toEqual({ status: 'skipped', reason: 'NO_CHANGES' });
+		expect(client.createdNotes).toHaveLength(1);
+		expect(client.updatedNotes).toHaveLength(1);
+	});
+
+	it.each([
 		['问题\n?\n111==33==', 'Back'],
 		['111==33==\n发森森==\n你好{{c1::1}}', 'Content'],
 		['### 题目【B】\n- A\n- B\n111==33==', 'Back'],
