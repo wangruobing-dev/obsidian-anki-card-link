@@ -131,6 +131,8 @@ The stable UID is stored only in the button URL, the Anki `ObsidianURI` field, a
 
 Enable **Settings → Anki Card Link → Reading review → Hide answers in reading mode**. Reading mode only processes Markdown notes whose MetadataCache contains the `anki-card-link` tag, whether the tag comes from YAML or inline `#anki-card-link` syntax. Editor review is controlled separately with the command below.
 
+Choice explanations may follow the last option without a blank line. Reading review also masks explanations with default and colored highlights.
+
 - Basic: Front and the configured separator remain visible; the complete Back is one reveal group and keeps its rendered layout, code blocks, and images.
 - Cloze: each valid token in an explicit region becomes an independent clickable blank. In an unmarked compatibility note, valid tokens in the whole note body are processed. Multi-line answers stay one block blank. Fenced-code Cloze does not create a review card by itself, but it is masked as code when the surrounding note or explicit region already contains a valid Cloze. Tokens outside explicit regions remain ignored. A `{{cN::answer::hint}}` blank may show the hint while the answer stays hidden.
 - Choice: the content inside `【】` is one cloze-style blank, while the optional explanation after the options, including images, is masked as a Back.

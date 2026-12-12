@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.6.7 - 2026-12-12
+
+- Recognize plain paragraph choice questions with consecutive options, while retaining support for heading-based questions.
+- Fix reading-review masks for explanations containing default or colored highlights, including explanations immediately following the last option.
+
 ## 1.6.6 - 2026-12-10
 
 - Sync Obsidian's red, orange, yellow, green, blue, and purple highlight markers to Anki, with support for both circle and square markers.

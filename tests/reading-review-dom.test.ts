@@ -9,6 +9,28 @@ const labels = { cloze: 'cloze', back: 'back' };
 const mask: ReadingReviewMask = { id: 'test', kind: 'back', display: 'block', cardType: 'choice', startLine: 0, endLine: 1, startColumn: 0, endColumn: 0, answer: '【解析】\n![[image.png]]', matchText: '' };
 
 describe('rendered explanation masks', () => {
+	it.each(['🔴', '🟥', '🟠', '🟧', '🟡', '🟨', '🟢', '🟩', '🔵', '🟦', '🟣', '🟪'])('hides explanations with the %s highlight marker', (color) => {
+		const root = document.createElement('div');
+		root.innerHTML = '<ul><li>option\n【解析】\n<mark>重点</mark> 🔴普通文字</li></ul>';
+		const explanation = { ...mask, answer: `【解析】\n==${color}重点== 🔴普通文字` };
+		expect(wrapRenderedTextWithMask(root, explanation, labels)).toBe(true);
+		expect(root.querySelector('.acl-review-mask')?.textContent).toBe('【解析】\n重点 🔴普通文字');
+		expect(root.querySelector('.acl-review-mask')?.textContent).not.toContain('option');
+	});
+	it('also matches a highlight whose color marker remains in the rendered text', () => {
+		const root = document.createElement('div');
+		root.innerHTML = '<ul><li>option\n【解析】<mark>🔴重点</mark></li></ul>';
+		expect(wrapRenderedTextWithMask(root, { ...mask, answer: '【解析】==🔴重点==' }, labels)).toBe(true);
+	});
+	it('hides highlighted explanation text immediately after the last option', () => {
+		const root = document.createElement('div');
+		root.innerHTML = '<ul><li>first</li><li>last option\n【解析】错误\n分析文字\n<mark>重点内容</mark></li></ul>';
+		const explanation = { ...mask, answer: '【解析】错误\n分析文字\n==重点内容==' };
+		expect(wrapRenderedTextWithMask(root, explanation, labels)).toBe(true);
+		expect(root.querySelector('.acl-review-mask')?.textContent).toContain('重点内容');
+		expect(root.querySelector('.acl-review-mask')?.textContent).not.toContain('last option');
+		expect(root.querySelector('li:last-child')?.textContent).toContain('last option');
+	});
 	it('covers the image together with its explanation label', () => {
 		const root = document.createElement('div');
 		root.innerHTML = '<ul><li>option</li></ul><p>【解析】<br><span class="internal-embed"><img src="image.png"></span></p>';

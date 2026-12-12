@@ -15,7 +15,8 @@ export async function replaceTextWithMask(
 	component: Component,
 	labels: ReadingReviewMaskLabels,
 ): Promise<boolean> {
-	const range = findCompactTextRange(root, text) ?? findCompactTextRange(root, markdownToRenderedText(text));
+	const range = findCompactTextRange(root, text) ?? findCompactTextRange(root, markdownToRenderedText(text))
+		?? findCompactTextRange(root, markdownToRenderedText(text, true));
 	if (range === undefined) {
 		return false;
 	}
@@ -67,7 +68,9 @@ export function wrapRenderedTextWithMask(
 	}
 	const imagePattern = /!\[\[[^\]]+\]\]|!\[[^\]]*\]\([^)]*\)/gu;
 	const images = mask.answer.match(imagePattern);
-	const range = findCompactTextRange(root, markdownToRenderedText(images === null ? mask.answer : mask.answer.replace(imagePattern, '')));
+	const text = images === null ? mask.answer : mask.answer.replace(imagePattern, '');
+	const range = findCompactTextRange(root, markdownToRenderedText(text))
+		?? findCompactTextRange(root, markdownToRenderedText(text, true));
 	if (range === undefined) {
 		return false;
 	}
@@ -208,11 +211,14 @@ function compactText(value: string): string {
 	return value.replace(/\s+/gu, '');
 }
 
-function markdownToRenderedText(value: string): string {
+function markdownToRenderedText(value: string, stripHighlightColor = false): string {
 	return value
 		.replace(/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/gu, '$1')
 		.replace(/!\[([^\]]*)\]\([^)]*\)/gu, '$1')
 		.replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')
+		.replace(/==([^\n]+?)==/gu, (_match, content: string) => stripHighlightColor
+			? content.replace(/^(?:🔴|🟥|🟠|🟧|🟡|🟨|🟢|🟩|🔵|🟦|🟣|🟪)/u, '')
+			: content)
 		.replace(/\*\*|__|~~|`/gu, '')
 		.replace(/^\s{0,3}#{1,6}\s+/gmu, '')
 		.replace(/^\s{0,3}-\s+/gmu, '');
