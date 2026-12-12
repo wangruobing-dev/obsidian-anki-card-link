@@ -84,12 +84,13 @@ const INLINE_BLOCK_ID = /\s+\^(acl-[a-z0-9]{8})$/u;
 const CLOZE_TOKEN = /\{\{c([1-9]\d*)::([^{}]+?)(?:::[^{}]*?)?\}\}/gu;
 const CLOZE_MARKER = /\{\{c\d+::/u;
 const CLOZE_SYNTAX = /\{\{c\d+::.*?\}\}/gu;
-// 答案标记可以位于三级标题的任意位置，例如“平均需要移动【B】个元素”。
 const CHOICE_HEADING = /^\s{0,3}###\s+(.*?)\s*【([^】]*)】(.*?)\s*$/u;
+const CHOICE_TEXT = /^\s{0,3}(?![#>\-*+]|\d+[.)]\s)(.*?)【([A-Ga-g\s,，、;；/\\]+)】(.*?)\s*$/u;
 const CHOICE_OPTION = /^\s{0,3}-[ \t]+(.+)$/u;
 const CHOICE_OPTION_PREFIX = /^\s{0,3}-[ \t]*(.*)$/u;
 const TASK_LIST_OPTION = /^\s{0,3}-[ \t]+\[[ xX]\](?:[ \t]+|$)/u;
 const CHOICE_BOUNDARY_HEADING = /^\s{0,3}###(?:\s+|$)/u;
+const ANY_HEADING = /^\s{0,3}#{1,6}(?:\s+|$)/u;
 const CHOICE_IDS = ['A', 'B', 'C', 'D', 'E', 'F', 'G'] as const;
 
 export function parseCards(markdown: string, syntax: CardSyntax = DEFAULT_CARD_SYNTAX): ParsedCard[] {
@@ -478,6 +479,44 @@ function findAttachedCardLink(lines: string[], startLine: number): ParsedCardLin
 		: undefined;
 }
 
+function choiceStart(lines: string[], line: number, bodyStart: number): { match: RegExpExecArray; legacy: boolean } | undefined {
+	const value = lines[line] ?? '';
+	const heading = CHOICE_HEADING.exec(value);
+	if (heading === null && line > bodyStart && (lines[line - 1] ?? '').trim().length !== 0) return undefined;
+	const match = heading ?? CHOICE_TEXT.exec(value);
+	if (match === null) return undefined;
+	if (heading !== null) return { match: selectChoiceAnswer(value, match, true), legacy: true };
+	let optionLine = line + 1;
+	if ((lines[optionLine] ?? '').trim().length === 0) optionLine += 1;
+	for (let index = 0; index < 2; index += 1) {
+		const option = lines[optionLine + index] ?? '';
+		if (!CHOICE_OPTION.test(option) || TASK_LIST_OPTION.test(option)) return undefined;
+	}
+	const selected = selectChoiceAnswer(value, match, false);
+	try {
+		normalizeChoiceAnswers(selected[2] ?? '');
+	} catch {
+		return undefined;
+	}
+	return { match: selected, legacy: false };
+}
+
+function selectChoiceAnswer(value: string, match: RegExpExecArray, legacy: boolean): RegExpExecArray {
+	for (const marker of [...value.matchAll(/【([^】]*)】/gu)].reverse()) {
+		try {
+			normalizeChoiceAnswers(marker[1] ?? '');
+		} catch {
+			continue;
+		}
+		const index = marker.index;
+		match[1] = legacy ? value.slice(0, index).replace(/^\s{0,3}###\s+/u, '') : value.slice(0, index);
+		match[2] = marker[1] ?? '';
+		match[3] = value.slice(index + marker[0].length);
+		return match;
+	}
+	return match;
+}
+
 function findChoiceCandidates(
 	lines: string[],
 	excludedRanges: readonly LineBlock[] = [],
@@ -489,11 +528,11 @@ function findChoiceCandidates(
 		if (fencedLines.has(startLine) || excludedRanges.some((range) => startLine >= range.startLine && startLine <= range.endLine)) {
 			continue;
 		}
-		const heading = CHOICE_HEADING.exec(lines[startLine] ?? '');
-		if (heading === null) {
+		const start = choiceStart(lines, startLine, startAtLine);
+		if (start === undefined) {
 			continue;
 		}
-		const candidate = parseChoiceCandidate(lines, startLine, heading, fencedLines, excludedRanges);
+		const candidate = parseChoiceCandidate(lines, startLine, start.match, start.legacy, fencedLines, excludedRanges, startAtLine);
 		if (excludedRanges.some((range) => rangesOverlap(candidate, range))) {
 			continue;
 		}
@@ -507,8 +546,10 @@ function parseChoiceCandidate(
 	lines: string[],
 	startLine: number,
 	heading: RegExpExecArray,
+	legacy: boolean,
 	fencedLines: ReadonlySet<number>,
 	excludedRanges: readonly LineBlock[],
+	bodyStart: number,
 ): CardParseCandidate {
 	let optionLine = startLine + 1;
 	if ((lines[optionLine] ?? '').trim().length === 0) {
@@ -553,7 +594,8 @@ function parseChoiceCandidate(
 		const line = lines[cursor] ?? '';
 		const fenced = fencedLines.has(cursor);
 		if (excludedRanges.some((range) => cursor >= range.startLine && cursor <= range.endLine)
-			|| (!fenced && (CHOICE_BOUNDARY_HEADING.test(line) || line.trim() === '---'))) {
+			|| (!fenced && ((legacy ? CHOICE_BOUNDARY_HEADING : ANY_HEADING).test(line)
+				|| line.trim() === '---' || choiceStart(lines, cursor, bodyStart) !== undefined))) {
 			break;
 		}
 		const currentLink = fenced ? undefined : parseCardLinkLine(line, cursor);
@@ -604,8 +646,8 @@ function parseChoiceCandidate(
 			back,
 			options,
 			correctAnswers,
-			answerStartColumn: heading[0].indexOf('【') + 1,
-			answerEndColumn: heading[0].indexOf('】'),
+			answerStartColumn: heading[0].lastIndexOf(`【${heading[2] ?? ''}】`) + 1,
+			answerEndColumn: heading[0].lastIndexOf(`【${heading[2] ?? ''}】`) + 1 + (heading[2]?.length ?? 0),
 			lastOptionLine,
 			backStartLine: back.length > 0 ? backStartLine : undefined,
 			uid: link?.uid,

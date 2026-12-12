@@ -101,12 +101,12 @@ When synchronizing, Markdown headings level 1–6 become `<h1>`–`<h6>`. Unorde
 
 Paired `==highlight==` markers on the same line become cool-gray highlights with dark text in Anki's editor and review view. A color marker immediately after the opening `==`, such as `==🔴red highlight==`, selects the corresponding red, orange, yellow, green, blue, or purple background. Obsidian's circle and square color markers are supported and omitted from the displayed text. Highlights can be combined with bold text and Cloze. Unpaired or escaped markers, code, math, and link destinations are not highlighted. Resync an existing note to apply the formatting in place. The source Markdown stays unchanged.
 
-Multiple-choice cards use a level-three heading followed by 2–7 consecutive one-line list items:
+Multiple-choice cards use a question on its own line followed by 2–7 consecutive one-line list items. Leave a blank line before the question (except at the start of the document body):
 
 ```markdown
 ## Data structures
 
-### Which statements are correct【A,C,D】?
+Which statements are correct【A,C,D】?
 - Option A
 - Option B
 - Option C
@@ -119,7 +119,9 @@ Another explanation paragraph remains part of this card.
 ---
 ```
 
-Use `【B】` for single choice and forms such as `【A,C,D】`, `【ACD】`, `【A C D】`, or `【A、C、D】` for multiple choice. A valid A–G answer marker may appear anywhere in the level-three heading, and normal question text before and after it is preserved. The question and options may have at most one blank line between them; options must be consecutive and cannot span multiple lines. Back contains the content after the final option, including blank lines and other heading levels, until the next level-three heading, a standalone `---` (surrounding whitespace allowed), or the end of the file. These boundaries inside fenced code remain content. Back may be empty. Without an end marker, subsequent text belongs to this card. Explicit Cloze regions remain protected. Generated Anki buttons identify the card without ending it; their lines are excluded from Back and synchronization moves the button after all explanations. The answer marker is replaced with `【　】` in Anki Front, while the original OptionA–OptionG order is preserved. Anki templates, not this plugin, are responsible for shuffling and answer feedback.
+Use `【B】` for single choice and forms such as `【A,C,D】`, `【ACD】`, `【A C D】`, or `【A、C、D】` for multiple choice. The answer marker may appear anywhere in the question. The question and options may have at most one blank line between them; options must be consecutive and cannot span multiple lines. Back includes content after the final option, including blank lines, until the next choice question, any Markdown heading, a standalone `---`, or the end of the file. Existing level-three heading questions remain supported and retain their level-three heading boundary. Boundaries inside fenced code remain content. Back may be empty; use a boundary to separate subsequent ordinary text. Explicit Cloze regions remain protected. Anki buttons identify the card without ending it and are excluded from Back. The answer marker is replaced with `【　】` in Anki Front, while the original option order is preserved.
+
+When a question contains several bracketed markers, the last marker with a valid answer format is used as the answer. Repeated letters such as `【dd】` are not a valid answer and remain ordinary text.
 
 The synchronized title is the vault-relative Markdown file path without `.md`, for example `test/Calculation.md` becomes `test/Calculation`. Inline Markdown formatting is converted to Anki HTML: `**bold**` remains bold, while backticks around inline code are removed and the code style is preserved.
 

@@ -149,6 +149,20 @@ describe('reading review model', () => {
 		expect(model.masks[0]?.answer).toBe('A、C、D');
 	});
 
+	it('masks the answer and explanation of a paragraph choice', () => {
+		const model = buildReadingReviewModel('正文题【B】\n- 一\n- 二\n\n解析内容\n\n## 后续\n正文', DEFAULT_CARD_SYNTAX);
+		expect(model.masks).toMatchObject([
+			{ kind: 'cloze', cardType: 'choice', answer: 'B' },
+			{ kind: 'back', cardType: 'choice', answer: '解析内容' },
+		]);
+	});
+
+	it('masks the answer instead of earlier bracketed text', () => {
+		const source = '【dd】 题目【B】。\n- 一\n- 二';
+		const model = buildReadingReviewModel(source, DEFAULT_CARD_SYNTAX);
+		expect(model.masks).toMatchObject([{ answer: 'B', startColumn: source.indexOf('【B】') + 1 }]);
+	});
+
 	it('describes a choice explanation as one back mask', () => {
 		const source = '### Question【A】\n- A\n- B\n**Explanation:**\nBecause A.';
 		const model = buildReadingReviewModel(source, DEFAULT_CARD_SYNTAX);

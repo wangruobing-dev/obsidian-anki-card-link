@@ -110,6 +110,45 @@ describe('card parser', () => {
 		expect(getCardTitle('章节/文件.md')).toBe('章节/文件');
 	});
 
+	it('recognizes paragraph choices and separates them at the next question or heading', () => {
+		const source = '## 章节\n\n第一题【A】？\n- 甲\n- 乙\n\n解析。\n\n第二题【B】\n- 丙\n- 丁\n\n另一段解析。\n\n## 后续\n普通正文';
+		const cards = parseCards(source);
+		expect(cards).toHaveLength(2);
+		expect(cards[0]).toMatchObject({ type: 'choice', front: '第一题【　】？', back: '解析。' });
+		expect(cards[1]).toMatchObject({ type: 'choice', front: '第二题【　】', back: '另一段解析。' });
+	});
+
+	it.each(['【dd】', '【例1】'])('keeps ordinary bracketed text %s before the answer', (label) => {
+		const source = `${label} 题目【B】。\n- 一\n- 二`;
+		expect(parseCards(source)).toMatchObject([{
+			type: 'choice', front: `${label} 题目【\u3000】。`, correctAnswers: ['B'],
+			answerStartColumn: source.indexOf('【B】') + 1,
+			answerEndColumn: source.indexOf('【B】') + 2,
+		}]);
+	});
+
+	it('does not treat repeated letters alone as a paragraph choice answer', () => {
+		expect(parseCards('【dd】说明\n- 一\n- 二')).toHaveLength(0);
+	});
+
+	it('keeps earlier bracketed labels in legacy heading questions', () => {
+		expect(parseCards('### 【例1】题目【B】\n- 一\n- 二')).toMatchObject([
+			{ type: 'choice', front: '【例1】题目【\u3000】', correctAnswers: ['B'] },
+		]);
+	});
+
+	it('requires a blank before a paragraph choice and excludes fenced examples and task lists', () => {
+		expect(parseCards('正文\n题目【A】\n- 一\n- 二')).toHaveLength(0);
+		expect(parseCards('题目【A】\n- 一\n- 二')).toMatchObject([{ type: 'choice' }]);
+		expect(parseCards('```\n\n题目【A】\n- 一\n- 二\n```')).toHaveLength(0);
+		expect(parseCards('题目【A】\n- [ ] 一\n- [ ] 二')).toHaveLength(0);
+	});
+
+	it('preserves a paragraph choice identity and stops before a separator', () => {
+		const source = '题目【B】\n- 一\n- 二\n\n解析\n\n[Open](obsidian://anki-card-link?type=nid&value=12&uid=acl-1234abcd&v=2)\n\n---\n普通正文';
+		expect(parseCards(source)).toMatchObject([{ type: 'choice', back: '解析', uid: 'acl-1234abcd', linkLine: 6 }]);
+	});
+
 	it.each([
 		['### 平均需要移动【B】个元素。', '平均需要移动【　】个元素。', ['B']],
 		['### 最少需要进行关键字比较【C】次。', '最少需要进行关键字比较【　】次。', ['C']],
