@@ -1,22 +1,23 @@
-import { Component, Platform, type App, type MarkdownSectionInformation } from 'obsidian';
+import { Component, Platform, type App } from 'obsidian';
 import {
+	replacePlainClozes,
 	replaceCodeTextWithMask,
 	replaceTextWithMask,
 	setMaskRevealed,
 	wrapRenderedTextWithMask,
 	type ReadingReviewMaskLabels,
 } from './mask-dom';
-import { getReadingReviewMasksForSection, type ReadingReviewMaskKind, type ReadingReviewModel } from './mask-model';
+import type { ReadingReviewMask, ReadingReviewMaskKind, ReadingReviewModel } from './mask-model';
 
 export interface ReadingReviewControllerOptions {
 	sourcePath: string;
-	source: string;
 	model: ReadingReviewModel;
 	labels: ReadingReviewMaskLabels;
 	edgeTapEnabled: boolean;
 }
 
 export class ReadingReviewController extends Component {
+	private readonly rendered = new Map<string, WeakRef<HTMLElement>>();
 	private options: ReadingReviewControllerOptions;
 	private pointerStart?: { id: number; x: number; y: number; target: Element | null };
 
@@ -45,24 +46,23 @@ export class ReadingReviewController extends Component {
 	}
 
 	updateOptions(options: ReadingReviewControllerOptions): void {
-		const changed = this.options.sourcePath !== options.sourcePath || this.options.source !== options.source;
+		const changed = this.options.sourcePath !== options.sourcePath || this.options.model !== options.model;
 		this.options = options;
-		if (changed) this.rootEl.querySelectorAll('[data-acl-review-processed]').forEach((element) => {
+		if (!changed) return;
+		this.rendered.clear();
+		this.rootEl.querySelectorAll('[data-acl-review-processed]').forEach((element) => {
 			delete (element as HTMLElement).dataset.aclReviewProcessed;
 		});
 	}
 
-	async processElement(el: HTMLElement, section: MarkdownSectionInformation | null): Promise<void> {
-		if (el.dataset.aclReviewProcessed === 'true') {
-			return;
-		}
-		const masks = section === null
-			? this.options.model.masks
-			: getReadingReviewMasksForSection(this.options.model.masks, this.options.source, section);
-		for (const mask of masks) {
-			if (this.rootEl.querySelector(`[data-acl-review-mask-id="${mask.id}"]`) !== null) {
-				continue;
-			}
+	async processElement(el: HTMLElement, masks: readonly ReadingReviewMask[]): Promise<void> {
+		if (el.dataset.aclReviewProcessed === 'true') return;
+		const pending = masks.filter((mask) => {
+			const existing = this.rendered.get(mask.id)?.deref();
+			return !existing || !this.rootEl.contains(existing);
+		});
+		const handled = replacePlainClozes(el, pending, this.options.labels, this.rendered);
+		for (const mask of pending.slice(handled)) {
 			if (mask.kind === 'back') {
 				wrapRenderedTextWithMask(el, mask, this.options.labels);
 				continue;
@@ -88,12 +88,20 @@ export class ReadingReviewController extends Component {
 				this.options.labels,
 			);
 		}
+		if (handled < pending.length) {
+			for (const element of Array.from(el.querySelectorAll<HTMLElement>('[data-acl-review-mask-id]'))) {
+				const id = element.dataset.aclReviewMaskId;
+				if (id) this.rendered.set(id, new WeakRef(element));
+			}
+		}
 		el.dataset.aclReviewProcessed = 'true';
 	}
 
 	revealNext(kind: ReadingReviewMaskKind): boolean {
-		const next = this.getMasks(kind).find((element) => !element.classList.contains('acl-review-mask--revealed'));
-		if (next === undefined) {
+		const next = this.getScopeEl().querySelector<HTMLElement>(
+			`.acl-review-mask[data-acl-review-kind="${kind}"]:not(.acl-review-mask--revealed)`,
+		);
+		if (next === null) {
 			return false;
 		}
 		this.revealMask(next.dataset.aclReviewMaskId ?? '');
@@ -112,27 +120,22 @@ export class ReadingReviewController extends Component {
 		return true;
 	}
 
+	private masksById(id: string): HTMLElement[] {
+		if (!/^[\w-]+$/u.test(id)) return [];
+		const scope = this.getScopeEl();
+		const element = this.rendered.get(id)?.deref();
+		if (scope === this.rootEl && element && scope.contains(element)) return [element];
+		return Array.from(scope.querySelectorAll<HTMLElement>(`.acl-review-mask[data-acl-review-mask-id="${id}"]`));
+	}
+
 	revealMask(maskId: string): void {
-		if (maskId.length === 0) {
-			return;
-		}
-		for (const element of Array.from(this.getScopeEl().querySelectorAll<HTMLElement>('.acl-review-mask'))) {
-			if (element.dataset.aclReviewMaskId === maskId) {
-				setMaskRevealed(element, true);
-			}
-		}
+		for (const element of this.masksById(maskId)) setMaskRevealed(element, true);
 	}
 
 	toggleMask(maskId: string): void {
-		if (maskId.length === 0) {
-			return;
-		}
-		const masks = Array.from(this.getScopeEl().querySelectorAll<HTMLElement>('.acl-review-mask'))
-			.filter((element) => element.dataset.aclReviewMaskId === maskId);
+		const masks = this.masksById(maskId);
 		const reveal = masks.some((element) => !element.classList.contains('acl-review-mask--revealed'));
-		for (const element of masks) {
-			setMaskRevealed(element, reveal);
-		}
+		for (const element of masks) setMaskRevealed(element, reveal);
 	}
 
 	private getMasks(kind: ReadingReviewMaskKind): HTMLElement[] {

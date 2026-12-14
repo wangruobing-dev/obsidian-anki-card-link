@@ -20,7 +20,10 @@ export interface ReadingReviewMask {
 	renderAsCode?: boolean;
 }
 
+type Section = { lineStart: number; lineEnd: number };
+
 export interface ReadingReviewModel {
+	forSection(section: Section): ReadingReviewMask[];
 	cards: ParsedCard[];
 	masks: ReadingReviewMask[];
 }
@@ -50,13 +53,39 @@ export function buildReadingReviewModel(
 	enabled = true,
 ): ReadingReviewModel {
 	if (!enabled) {
-		return { cards: [], masks: [] };
+		return { cards: [], masks: [], forSection: () => [] };
 	}
 	const cards = parseCardsForReadingReview(markdown, syntax);
+	const lines = markdown.split(/\r?\n/u);
+	const fencedLines = getFencedLines(lines);
 	const masks = cards
-		.flatMap((card, cardIndex) => buildCardMasks(markdown, card, cardIndex))
+		.flatMap((card, cardIndex) => buildCardMasks(lines, fencedLines, card, cardIndex))
 		.sort((left, right) => left.startLine - right.startLine || left.startColumn - right.startColumn);
-	return { cards, masks };
+	// Index only the start line, except for explanations that can span sections.
+	const byLine = new Map<number, ReadingReviewMask[]>();
+	for (const mask of masks) {
+		const last = mask.cardType === 'choice' && mask.kind === 'back' ? mask.endLine : mask.startLine;
+		for (let line = mask.startLine; line <= last; line += 1) {
+			const row = byLine.get(line);
+			if (row) row.push(mask);
+			else byLine.set(line, [mask]);
+		}
+	}
+	return {
+		cards,
+		masks,
+		forSection({ lineStart, lineEnd }) {
+			const candidates: ReadingReviewMask[] = [];
+			for (let line = lineStart; line <= lineEnd && line < lines.length; line += 1) {
+				const row = byLine.get(line);
+				if (!row) continue;
+				for (const mask of row) {
+					if (line === lineStart || mask.startLine === line) candidates.push(mask);
+				}
+			}
+			return clipMasks(candidates, lines, { lineStart, lineEnd });
+		},
+	};
 }
 
 export function createMaskStates(masks: readonly ReadingReviewMask[]): ReadingReviewMaskState[] {
@@ -64,12 +93,11 @@ export function createMaskStates(masks: readonly ReadingReviewMask[]): ReadingRe
 }
 
 /** Choice explanations can span several independently rendered Markdown sections. */
-export function getReadingReviewMasksForSection(
+function clipMasks(
 	masks: readonly ReadingReviewMask[],
-	markdown: string,
-	section: { lineStart: number; lineEnd: number },
+	lines: string[],
+	section: Section,
 ): ReadingReviewMask[] {
-	const lines = markdown.split(/\r?\n/u);
 	return masks.flatMap((mask) => {
 		if (mask.startLine >= section.lineStart && mask.endLine <= section.lineEnd) {
 			return [mask];
@@ -115,13 +143,13 @@ export function toggleAllMasks(
 	return states.map((state) => state.kind === kind ? { ...state, revealed: reveal } : state);
 }
 
-function buildCardMasks(markdown: string, card: ParsedCard, cardIndex: number): ReadingReviewMask[] {
+function buildCardMasks(lines: string[], fencedLines: ReadonlySet<number>, card: ParsedCard, cardIndex: number): ReadingReviewMask[] {
 	if (card.type === 'cloze') {
-		return buildClozeMasks(markdown, card, cardIndex);
+		return buildClozeMasks(lines, fencedLines, card, cardIndex);
 	}
 	if (card.type === 'choice') {
 		const masks: ReadingReviewMask[] = [];
-		const heading = getLine(markdown, card.startLine);
+		const heading = lines[card.startLine] ?? '';
 		const startColumn = card.answerStartColumn ?? Math.max(0, heading.indexOf('【') + 1);
 		const endColumn = card.answerEndColumn ?? heading.indexOf('】', startColumn);
 		if (endColumn >= startColumn) {
@@ -139,8 +167,6 @@ function buildCardMasks(markdown: string, card: ParsedCard, cardIndex: number): 
 			});
 		}
 		if (card.back.length > 0 && card.backStartLine !== undefined) {
-			const lines = markdown.split(/\r?\n/u);
-			const fencedLines = getFencedLines(lines);
 			let segmentStart = card.backStartLine;
 			for (let line = segmentStart; line <= card.contentEndLine + 1; line += 1) {
 				if (line <= card.contentEndLine && (fencedLines.has(line) || parseCardLinkLine(lines[line] ?? '') === undefined)) {
@@ -187,22 +213,30 @@ function buildBackMask(
 	};
 }
 
-function buildClozeMasks(markdown: string, card: Extract<ParsedCard, { type: 'cloze' }>, cardIndex: number): ReadingReviewMask[] {
-	const lines = markdown.split(/\r?\n/u);
-	const fencedLines = getFencedLines(lines);
+function buildClozeMasks(lines: string[], fencedLines: ReadonlySet<number>, card: Extract<ParsedCard, { type: 'cloze' }>, cardIndex: number): ReadingReviewMask[] {
 	const content = lines.slice(card.contentStartLine, card.contentEndLine + 1).join('\n');
 	const masks: ReadingReviewMask[] = [];
-	CLOZE_TOKEN.lastIndex = 0;
+	// Matches are ordered. Advance once through the lines even for a single
+	// implicit card containing thousands of deletions.
+	let line = card.contentStartLine;
+	let lineOffset = 0;
+	function positionAt(offset: number) {
+		while (line < card.contentEndLine && offset > lineOffset + (lines[line]?.length ?? 0)) {
+			lineOffset += (lines[line]?.length ?? 0) + 1;
+			line += 1;
+		}
+		return { line, column: offset - lineOffset };
+	}
 	for (const match of content.matchAll(CLOZE_TOKEN)) {
 		const raw = match[0];
 		const answer = match[2];
 		if (answer === undefined) {
 			continue;
 		}
-		const start = getPositionAtOffset(content, match.index);
-		const end = getPositionAtOffset(content, match.index + raw.length);
-		const startLine = card.contentStartLine + start.line;
-		const endLine = card.contentStartLine + end.line;
+		const start = positionAt(match.index);
+		const end = positionAt(match.index + raw.length);
+		const startLine = start.line;
+		const endLine = end.line;
 		masks.push({
 			id: `card-${cardIndex}-cloze-${masks.length}`,
 			kind: 'cloze',
@@ -219,15 +253,4 @@ function buildClozeMasks(markdown: string, card: Extract<ParsedCard, { type: 'cl
 		});
 	}
 	return masks;
-}
-
-function getPositionAtOffset(value: string, offset: number): { line: number; column: number } {
-	const before = value.slice(0, offset);
-	const line = before.split('\n').length - 1;
-	const lastBreak = before.lastIndexOf('\n');
-	return { line, column: offset - lastBreak - 1 };
-}
-
-function getLine(markdown: string, line: number): string {
-	return markdown.split(/\r?\n/u)[line] ?? '';
 }

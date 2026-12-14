@@ -6,6 +6,98 @@ export interface ReadingReviewMaskLabels {
 	back: string;
 }
 
+export function isPlainCloze(mask: ReadingReviewMask): boolean {
+	return mask.cardType === 'cloze' && mask.display === 'inline' && !mask.renderAsCode
+		&& !/[[\]*_~<>#=|$^&\\%:\x60@]|www\.|^\s*(?:[-+]|\d+[.)])\s/iu.test(mask.answer);
+}
+
+// Clone a detached shell in the target window. Never cache answers or reveal state.
+const plainTemplates = new WeakMap<Document, HTMLElement>();
+
+function isSpan(node: Node): node is HTMLSpanElement {
+	return node.nodeType === Node.ELEMENT_NODE && node.nodeName === 'SPAN';
+}
+
+function createPlainShell(doc: Document, mask: ReadingReviewMask, labels: ReadingReviewMaskLabels): HTMLElement {
+	if (mask.hint !== undefined) return createMaskShell(mask, labels, 'span');
+	let template = plainTemplates.get(doc);
+	if (!template || template.getAttribute('aria-label') !== labels.cloze) {
+		template = createMaskShell(mask, labels, 'span');
+		template.removeAttribute('data-acl-review-mask-id');
+		doc.adoptNode(template);
+		plainTemplates.set(doc, template);
+	}
+	const shell = template.cloneNode(true);
+	if (!isSpan(shell)) return createMaskShell(mask, labels, 'span');
+	shell.dataset.aclReviewMaskId = mask.id;
+	return shell;
+}
+
+// Only keep a bounded first batch for the most recently prepared note.
+// A prepared node is consumed once, never moved between views.
+let prepared = new WeakMap<ReadingReviewMask, HTMLElement>();
+
+export function preparePlainClozes(masks: readonly ReadingReviewMask[], labels: ReadingReviewMaskLabels): void {
+	prepared = new WeakMap();
+	for (const mask of masks.slice(0, 512)) {
+		if (!isPlainCloze(mask)) continue;
+		prepared.set(mask, buildPlainCloze(document, mask, labels));
+	}
+}
+
+function buildPlainCloze(doc: Document, mask: ReadingReviewMask, labels: ReadingReviewMaskLabels): HTMLElement {
+	const shell = createPlainShell(doc, mask, labels);
+	const content = shell.firstElementChild;
+	if (content) content.textContent = mask.answer;
+	return shell;
+}
+
+function takePlainCloze(doc: Document, mask: ReadingReviewMask, labels: ReadingReviewMaskLabels): HTMLElement {
+	const shell = prepared.get(mask);
+	if (shell && shell.ownerDocument === doc && shell.getAttribute('aria-label') === labels.cloze) {
+		prepared.delete(mask);
+		return shell;
+	}
+	return buildPlainCloze(doc, mask, labels);
+}
+
+// Consume exact plain-text matches in document order. Keep split nodes and
+// formatted answers on the range matcher so repeated answers stay ordered.
+export function replacePlainClozes(
+	root: HTMLElement,
+	masks: readonly ReadingReviewMask[],
+	labels: ReadingReviewMaskLabels,
+	rendered: Map<string, WeakRef<HTMLElement>>,
+): number {
+	const walker = root.ownerDocument.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+	const replacements: Array<{ node: Text; parts: (string | HTMLElement)[] }> = [];
+	let index = 0;
+	let node: Node | null;
+	while (index < masks.length && (node = walker.nextNode()) !== null) {
+		if (!isTextNode(node) || !node.data.includes('{{c') || node.parentElement?.closest('.acl-review-mask')) continue;
+		const parts: (string | HTMLElement)[] = [];
+		let offset = 0;
+		while (index < masks.length) {
+			const mask = masks[index];
+			if (!mask || !isPlainCloze(mask)) break;
+			const start = node.data.indexOf(mask.matchText, offset);
+			if (start < 0) break;
+			const shell = takePlainCloze(root.ownerDocument, mask, labels);
+			if (start > offset) parts.push(node.data.slice(offset, start));
+			parts.push(shell);
+			rendered.set(mask.id, new WeakRef(shell));
+			offset = start + mask.matchText.length;
+			index += 1;
+		}
+		if (offset > 0) {
+			if (offset < node.data.length) parts.push(node.data.slice(offset));
+			replacements.push({ node, parts });
+		}
+	}
+	for (const { node, parts } of replacements) node.replaceWith(...parts);
+	return index;
+}
+
 export async function replaceTextWithMask(
 	app: App,
 	root: HTMLElement,

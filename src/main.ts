@@ -55,7 +55,7 @@ import { AnkiCardLinkSettingTab } from './ui/settings-tab';
 import { buildCardSyntax } from './core/card-syntax';
 import { ensureObsidianProperty, ensureObsidianTag } from './core/note-tag';
 import { ReadingReviewControllerRegistry, type ReadingReviewController } from './reading-review/controller';
-import { processReadingReviewSection } from './reading-review/markdown-processor';
+import { prepareReadingReview, processReadingReviewSection } from './reading-review/markdown-processor';
 import type { ReadingReviewMaskKind } from './reading-review/mask-model';
 import { LOCALIZED_COMMAND_IDS } from './reading-review/command-ids';
 import { showSyncReport, type SyncReportEntry } from './ui/sync-report-notice';
@@ -82,6 +82,8 @@ export default class AnkiCardLinkPlugin extends Plugin {
 	private layoutReady = false;
 	private pendingOpenSource?: OpenObsidianSourceParams;
 	private openingSource = false;
+	private reviewIdle?: number;
+	private reviewDelay?: number;
 	private readonly readingReviewControllers = new ReadingReviewControllerRegistry(this.app);
 
 	override async onload(): Promise<void> {
@@ -112,6 +114,7 @@ export default class AnkiCardLinkPlugin extends Plugin {
 		});
 		this.app.workspace.onLayoutReady(() => {
 			this.layoutReady = true;
+			this.scheduleReadingReview();
 			void this.flushPendingOpenSource();
 		});
 
@@ -163,7 +166,11 @@ export default class AnkiCardLinkPlugin extends Plugin {
 				return () => component.unload();
 			},
 		));
+		this.registerEvent(this.app.vault.on('modify', (file) => {
+			if (file === this.app.workspace.getActiveFile()) this.scheduleReadingReview(true);
+		}));
 		this.registerEvent(this.app.workspace.on('file-open', () => {
+			this.scheduleReadingReview();
 			const view = this.app.workspace.getActiveViewOfType(MarkdownView);
 			const element = view?.containerEl.querySelector<HTMLElement>('.cm-editor');
 			const editorView = element === null || element === undefined ? null : EditorView.findFromDOM(element);
@@ -303,7 +310,35 @@ export default class AnkiCardLinkPlugin extends Plugin {
 		}
 	}
 
+	private cancelReadingPreparation(): void {
+		window.clearTimeout(this.reviewDelay);
+		this.reviewDelay = undefined;
+		if (this.reviewIdle !== undefined) window.cancelIdleCallback(this.reviewIdle);
+		this.reviewIdle = undefined;
+	}
+
+	private scheduleReadingReview(afterEdit = false): void {
+		this.cancelReadingPreparation();
+		if (!this.settings.readingReviewEnabled || typeof window.requestIdleCallback !== 'function') return;
+		const view = this.app.workspace.getActiveViewOfType(MarkdownView);
+		const file = view?.file;
+		if (!view || !file || view.getMode() === 'preview') return;
+		if (afterEdit) {
+			this.reviewDelay = window.setTimeout(() => this.scheduleReadingReview(), 1200);
+			return;
+		}
+		const id = window.requestIdleCallback(() => {
+			const isCurrent = () => this.reviewIdle === id && this.app.workspace.getActiveFile() === file
+				&& view.file === file && view.getMode() !== 'preview';
+			void prepareReadingReview(this, file, isCurrent).catch((error: unknown) => {
+				this.debug('Reading review preparation skipped.', error);
+			});
+		});
+		this.reviewIdle = id;
+	}
+
 	override onunload(): void {
+		this.cancelReadingPreparation();
 		this.readingReviewControllers.clear();
 		this.feishuBatchProgressToast?.dispose();
 		this.feishuBatchProgressToast = undefined;

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.6.8 - 2026-12-14
+
+- Improve reading-review performance for large notes by reusing parsed models and preparing plain Cloze masks while idle.
+- Reduce card parsing and mask lookup work while preserving review behavior across rendered sections.
+
 ## 1.6.7 - 2026-12-12
 
 - Recognize plain paragraph choice questions with consecutive options, while retaining support for heading-based questions.

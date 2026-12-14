@@ -142,12 +142,15 @@ function parseCardCandidatesInternal(
 	}
 
 	const protectedRanges = clozeScan.explicitMode ? clozeScan.protectedRanges : [];
-	const choiceCandidates = findChoiceCandidates(lines, protectedRanges, bodyStartLine);
-	const choiceRanges = choiceCandidates.map(({ startLine, endLine }) => ({ startLine, endLine }));
+	const fencedLines = getFencedLines(lines);
+	const excluded = new Uint8Array(lines.length);
+	for (const range of protectedRanges) excluded.fill(1, range.startLine, range.endLine + 1);
+	const choiceCandidates = findChoiceCandidates(lines, fencedLines, excluded, bodyStartLine);
+	for (const range of choiceCandidates) excluded.fill(1, range.startLine, range.endLine + 1);
 	const blocks = findLineBlocks(lines, bodyStartLine);
 	const candidates: CardParseCandidate[] = clozeScan.explicitMode
 		? [
-			...clozeScan.regions.map((region) => parseExplicitCloze(lines, region)),
+			...clozeScan.regions.map((region) => parseExplicitCloze(lines, region, fencedLines)),
 			...clozeScan.issues.map((issue) => buildClozeIssueCandidate(issue)),
 			...choiceCandidates,
 		]
@@ -159,8 +162,7 @@ function parseCardCandidatesInternal(
 			continue;
 		}
 		let block = originalBlock;
-		if (choiceRanges.some((range) => rangesOverlap(originalBlock, range))
-			|| protectedRanges.some((range) => rangesOverlap(originalBlock, range))) {
+		if (overlapsExcludedLines(originalBlock, excluded)) {
 			continue;
 		}
 		if (getStandaloneCardLink(lines, block) !== undefined) {
@@ -261,9 +263,9 @@ export function getCardTitle(filePath: string): string {
 
 export { hasUnclosedCodeFence } from './markdown-fence';
 
-function parseExplicitCloze(lines: string[], region: ClozeRegion): CardParseCandidate {
+function parseExplicitCloze(lines: string[], region: ClozeRegion, fencedLines: ReadonlySet<number>): CardParseCandidate {
 	if (region.style === 'single') {
-		return parseSingleMarkerCloze(lines, region);
+		return parseSingleMarkerCloze(lines, region, fencedLines);
 	}
 	const link = findAttachedCardLink(lines, region.endLine + 1);
 	const card: ParsedClozeCard = {
@@ -284,9 +286,8 @@ function parseExplicitCloze(lines: string[], region: ClozeRegion): CardParseCand
 	return { startLine: card.startLine, endLine: card.endLine, card };
 }
 
-function parseSingleMarkerCloze(lines: string[], region: ClozeRegion): CardParseCandidate {
+function parseSingleMarkerCloze(lines: string[], region: ClozeRegion, fencedLines: ReadonlySet<number>): CardParseCandidate {
 	const contentLines = lines.slice(region.startLine, region.endLine + 1);
-	const fencedLines = getFencedLines(lines);
 	const links: ParsedCardLink[] = [];
 	let legacyBlockId: string | undefined;
 	let legacyBlockIdInline: boolean | undefined;
@@ -519,21 +520,21 @@ function selectChoiceAnswer(value: string, match: RegExpExecArray, legacy: boole
 
 function findChoiceCandidates(
 	lines: string[],
-	excludedRanges: readonly LineBlock[] = [],
+	fencedLines: ReadonlySet<number>,
+	excluded: Uint8Array,
 	startAtLine = 0,
 ): CardParseCandidate[] {
 	const candidates: CardParseCandidate[] = [];
-	const fencedLines = getFencedLines(lines);
 	for (let startLine = startAtLine; startLine < lines.length; startLine += 1) {
-		if (fencedLines.has(startLine) || excludedRanges.some((range) => startLine >= range.startLine && startLine <= range.endLine)) {
+		if (fencedLines.has(startLine) || excluded[startLine] === 1) {
 			continue;
 		}
 		const start = choiceStart(lines, startLine, startAtLine);
 		if (start === undefined) {
 			continue;
 		}
-		const candidate = parseChoiceCandidate(lines, startLine, start.match, start.legacy, fencedLines, excludedRanges, startAtLine);
-		if (excludedRanges.some((range) => rangesOverlap(candidate, range))) {
+		const candidate = parseChoiceCandidate(lines, startLine, start.match, start.legacy, fencedLines, excluded, startAtLine);
+		if (overlapsExcludedLines(candidate, excluded)) {
 			continue;
 		}
 		candidates.push(candidate);
@@ -548,7 +549,7 @@ function parseChoiceCandidate(
 	heading: RegExpExecArray,
 	legacy: boolean,
 	fencedLines: ReadonlySet<number>,
-	excludedRanges: readonly LineBlock[],
+	excluded: Uint8Array,
 	bodyStart: number,
 ): CardParseCandidate {
 	let optionLine = startLine + 1;
@@ -593,7 +594,7 @@ function parseChoiceCandidate(
 	while (cursor < lines.length) {
 		const line = lines[cursor] ?? '';
 		const fenced = fencedLines.has(cursor);
-		if (excludedRanges.some((range) => cursor >= range.startLine && cursor <= range.endLine)
+		if (excluded[cursor] === 1
 			|| (!fenced && ((legacy ? CHOICE_BOUNDARY_HEADING : ANY_HEADING).test(line)
 				|| line.trim() === '---' || choiceStart(lines, cursor, bodyStart) !== undefined))) {
 			break;
@@ -663,8 +664,11 @@ function parseChoiceCandidate(
 	}
 }
 
-function rangesOverlap(left: LineBlock, right: LineBlock): boolean {
-	return left.startLine <= right.endLine && right.startLine <= left.endLine;
+function overlapsExcludedLines(block: LineBlock, excluded: Uint8Array): boolean {
+	for (let line = block.startLine; line <= block.endLine; line += 1) {
+		if (excluded[line] === 1) return true;
+	}
+	return false;
 }
 
 function findLineBlocks(lines: string[], startAtLine = 0): LineBlock[] {
