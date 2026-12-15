@@ -1,5 +1,8 @@
-import { findObsidianImageEmbeds } from './anki-media';
-import { findMarkdownLinks, unescapeMarkdownLinkText } from './markdown-link';
+import { findObsidianImageEmbeds, splitEmbedSubpath } from './anki-media';
+import { findMarkdownLinks, findWikiLinks, unescapeMarkdownLinkText } from './markdown-link';
+
+/** 把 Obsidian 内部链接目标解析为可点击 href；无法解析时返回 undefined 保留原文。 */
+export type InternalLinkResolver = (target: string, subpath: string | undefined) => string | undefined;
 
 // Anki 高亮使用实色背景，在浅色和深色界面中保持区分度。
 const highlightBackgrounds: ReadonlyMap<string, string> = new Map([
@@ -12,7 +15,12 @@ const highlightBackgrounds: ReadonlyMap<string, string> = new Map([
 ]);
 
 /** 将第一版支持的 Markdown 文本转换为安全、简单的 Anki HTML。 */
-export function toAnkiHtml(markdown: string, imageMedia?: ReadonlyMap<string, string>): string {
+export function toAnkiHtml(
+	markdown: string,
+	imageMedia?: ReadonlyMap<string, string>,
+	resolveInternalLink?: InternalLinkResolver,
+	embedMarkdown?: ReadonlyMap<string, string>,
+): string {
 	const lines = markdown.split(/\r?\n/u);
 	const parts: string[] = [];
 	const normalLines: string[] = [];
@@ -20,7 +28,7 @@ export function toAnkiHtml(markdown: string, imageMedia?: ReadonlyMap<string, st
 
 	const flushNormalLines = (): void => {
 		if (normalLines.length > 0) {
-			parts.push(renderNormalMarkdown(normalLines.join('\n'), imageMedia));
+			parts.push(renderNormalMarkdown(normalLines.join('\n'), imageMedia, false, resolveInternalLink, embedMarkdown));
 			normalLines.length = 0;
 		}
 	};
@@ -63,7 +71,13 @@ export function toAnkiHtml(markdown: string, imageMedia?: ReadonlyMap<string, st
 	return parts.join('');
 }
 
-function renderNormalMarkdown(markdown: string, imageMedia?: ReadonlyMap<string, string>, inlineOnly = false): string {
+function renderNormalMarkdown(
+	markdown: string,
+	imageMedia?: ReadonlyMap<string, string>,
+	inlineOnly = false,
+	resolveInternalLink?: InternalLinkResolver,
+	embedMarkdown?: ReadonlyMap<string, string>,
+): string {
 	const atomicHtml: Array<{ marker: string; html: string }> = [];
 	const placeholder = (html: string, multiline = false): string => {
 		// 多行原文保留不可跨越的边界，防止高亮借由占位符跨行配对。
@@ -76,6 +90,7 @@ function renderNormalMarkdown(markdown: string, imageMedia?: ReadonlyMap<string,
 		| { type: 'code'; index: number; length: number; content: string }
 		| { type: 'math'; index: number; length: number; content: string }
 		| { type: 'link'; index: number; length: number; content: string }
+		| { type: 'wikilink'; index: number; length: number; content: string }
 		| { type: 'text'; index: number; length: number; content: string }
 	> = findObsidianImageEmbeds(markdown).map((embed) => ({ type: 'image', ...embed }));
 	{
@@ -97,16 +112,28 @@ function renderNormalMarkdown(markdown: string, imageMedia?: ReadonlyMap<string,
 			if (tokens.some((token) => (token.index < link.index && token.index + token.length > link.index)
 				|| (token.index < end && token.index + token.length > end))) continue;
 			const title = link.title === undefined ? '' : ` title="${escapeHtml(link.title)}"`;
-			const content = link.destination === undefined
+			const href = link.destination ?? (resolveInternalLink === undefined || link.rawDestination === undefined
+				? undefined : resolveLocalMarkdownLink(link.rawDestination, resolveInternalLink));
+			const content = href === undefined
 				? escapeHtml(markdown.slice(link.index, end))
-				: `<a href="${escapeHtml(link.destination)}"${title}>${renderNormalMarkdown(link.label, imageMedia, true)}</a>`;
+				: `<a href="${escapeHtml(href)}"${title}>${renderNormalMarkdown(link.label, imageMedia, true, resolveInternalLink, embedMarkdown)}</a>`;
 			tokens.push({ type: 'link', index: link.index, length: link.length, content });
+		}
+		for (const wiki of findWikiLinks(markdown)) {
+			const end = wiki.index + wiki.length;
+			if (tokens.some((token) => (token.index < wiki.index && token.index + token.length > wiki.index)
+				|| (token.index < end && token.index + token.length > end))) continue;
+			const href = resolveInternalLink?.(wiki.target, wiki.subpath);
+			const content = href === undefined
+				? escapeHtml(markdown.slice(wiki.index, end))
+				: `<a href="${escapeHtml(href)}">${renderNormalMarkdown(wiki.label, imageMedia, true, resolveInternalLink, embedMarkdown)}</a>`;
+			tokens.push({ type: 'wikilink', index: wiki.index, length: wiki.length, content });
 		}
 	}
 	// 屏蔽链接中的美元符号，避免 URL 或标题吞掉相邻公式的分隔符。外层公式仍读取原文。
 	let mathOffset = 0;
 	const mathParts: string[] = [];
-	for (const token of tokens.filter((token) => token.type === 'link')) {
+	for (const token of tokens.filter((token) => token.type === 'link' || token.type === 'wikilink')) {
 		mathParts.push(markdown.slice(mathOffset, token.index), ' '.repeat(token.length));
 		mathOffset = token.index + token.length;
 	}
@@ -135,9 +162,18 @@ function renderNormalMarkdown(markdown: string, imageMedia?: ReadonlyMap<string,
 		const source = markdown.slice(token.index, token.index + token.length);
 		if (token.type === 'image') {
 			const mediaFilename = imageMedia?.get(token.reference);
-			parts.push(mediaFilename === undefined
-				? placeholder(escapeHtml(source), source.includes('\n'))
-				: placeholder(`<img src="${escapeHtml(mediaFilename)}">`));
+			const transcluded = mediaFilename === undefined ? embedMarkdown?.get(token.reference) : undefined;
+			if (mediaFilename !== undefined) {
+				parts.push(placeholder(`<img src="${escapeHtml(mediaFilename)}">`));
+			} else if (transcluded !== undefined) {
+				// 保留内联格式及其中原有链接；普通文本链接到该嵌入的来源位置。
+				const rendered = renderNormalMarkdown(transcluded, imageMedia, false, resolveInternalLink, embedMarkdown);
+				const { target, subpath } = splitEmbedSubpath(token.reference);
+				const href = resolveInternalLink?.(target, subpath);
+				parts.push(placeholder(href === undefined ? rendered : linkTranscludedText(rendered, href), transcluded.includes('\n')));
+			} else {
+				parts.push(placeholder(escapeHtml(source), source.includes('\n')));
+			}
 		} else if (token.type === 'code') {
 			parts.push(placeholder(`<code>${escapeHtml(token.content)}</code>`));
 		} else {
@@ -167,10 +203,43 @@ function renderNormalMarkdown(markdown: string, imageMedia?: ReadonlyMap<string,
 	return html;
 }
 
+/** 只给嵌入中的普通文本添加来源链接，避免包住已有链接或破坏块级结构。 */
+function linkTranscludedText(html: string, href: string): string {
+	let anchorDepth = 0;
+	let codeDepth = 0;
+	const safeHref = escapeHtml(href);
+	return html.replace(/<[^>]*>|[^<]+/gu, (part) => {
+		if (part.startsWith('<')) {
+			if (/^<a(?:\s|>)/iu.test(part)) anchorDepth += 1;
+			else if (/^<\/a\s*>/iu.test(part)) anchorDepth = Math.max(0, anchorDepth - 1);
+			else if (/^<(?:code|pre)(?:\s|>)/iu.test(part)) codeDepth += 1;
+			else if (/^<\/(?:code|pre)\s*>/iu.test(part)) codeDepth = Math.max(0, codeDepth - 1);
+			return part;
+		}
+		return anchorDepth > 0 || codeDepth > 0 || part.trim().length === 0
+			? part : `<a href="${safeHref}">${part}</a>`;
+	});
+}
+
 function isOverlappingToken(tokens: Array<{ type: string; index: number; length: number }>, index: number, length: number): boolean {
 	return tokens.some((token) => index < token.index + token.length && token.index < index + length
 		// 完整公式优先于内部链接和转义文本，保留 LaTeX 中的反斜杠。
-		&& !((token.type === 'link' || token.type === 'text') && index < token.index && index + length > token.index + token.length));
+		&& !((token.type === 'link' || token.type === 'wikilink' || token.type === 'text') && index < token.index && index + length > token.index + token.length));
+}
+
+/** 本地 Markdown 链接目标：排除带 scheme 的 URI，拆分 # 子路径并解码百分号编码。 */
+function resolveLocalMarkdownLink(rawDestination: string, resolve: InternalLinkResolver): string | undefined {
+	if (rawDestination.length === 0 || /^[a-zA-Z][a-zA-Z0-9+.-]*:/u.test(rawDestination)) return undefined;
+	let decoded: string;
+	try {
+		decoded = decodeURIComponent(rawDestination);
+	} catch {
+		decoded = rawDestination;
+	}
+	const hashIndex = decoded.indexOf('#');
+	const target = hashIndex === -1 ? decoded : decoded.slice(0, hashIndex);
+	const subpath = hashIndex === -1 ? '' : decoded.slice(hashIndex + 1);
+	return resolve(target, subpath.length === 0 ? undefined : subpath);
 }
 
 /** Convert Markdown math delimiters to delimiters recognized by Anki's MathJax. */

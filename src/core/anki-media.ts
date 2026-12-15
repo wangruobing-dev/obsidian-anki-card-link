@@ -6,6 +6,8 @@ export interface ObsidianImageEmbed {
 	index: number;
 	length: number;
 	reference: string;
+	/** wiki 嵌入（![[...]]）才允许笔记/块原文内联；标准 Markdown 图片语法只接受图片。 */
+	style: 'wiki' | 'markdown';
 }
 
 /** 查找 Obsidian 支持的 Wiki 图片嵌入和标准 Markdown 图片嵌入。 */
@@ -21,9 +23,30 @@ export function findObsidianImageEmbeds(markdown: string): ObsidianImageEmbed[] 
 		if (reference.length === 0) {
 			continue;
 		}
-		embeds.push({ index, length: match[0].length, reference });
+		embeds.push({ index, length: match[0].length, reference, style: match[1] === undefined ? 'markdown' : 'wiki' });
 	}
 	return embeds;
+}
+
+/** 拆分嵌入引用中的笔记目标与 # 子路径（块 ID 或标题）。 */
+export function splitEmbedSubpath(reference: string): { target: string; subpath?: string } {
+	const hashIndex = reference.indexOf('#');
+	const target = (hashIndex === -1 ? reference : reference.slice(0, hashIndex)).trim();
+	const subpath = hashIndex === -1 ? '' : reference.slice(hashIndex + 1).trim();
+	return { target, subpath: subpath.length === 0 ? undefined : subpath };
+}
+
+/** 无法解析时，仅将无扩展名或 .md 的 Wiki 嵌入按笔记原文保留。 */
+export function isUnresolvedNoteEmbed(embed: ObsidianImageEmbed): boolean {
+	if (embed.style !== 'wiki') return false;
+	const { target } = splitEmbedSubpath(embed.reference);
+	const name = target.split('/').at(-1) ?? '';
+	return !name.includes('.') || /\.md$/iu.test(name);
+}
+
+/** 外部地址与页内锚点不是本地附件，不参与上传和内联。 */
+export function isExternalImageReference(reference: string): boolean {
+	return EXTERNAL_IMAGE_REFERENCE.test(reference);
 }
 
 /** 从卡片 Markdown 中提取 Obsidian 本地图片引用，兼容 Wiki 与标准 Markdown 语法。 */

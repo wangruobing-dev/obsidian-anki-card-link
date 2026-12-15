@@ -2,8 +2,9 @@ import { describe, expect, it, vi } from 'vitest';
 import { getCardTitle, parseCardBlock, parseCards } from '../src/core/card-parser';
 import { DEFAULT_SETTINGS } from '../src/settings';
 import { buildCardLink, ensureCardLink } from '../src/core/card-link';
-import { buildOpenObsidianUri } from '../src/core/open-source-uri';
+import { buildOpenNoteUri, buildOpenObsidianUri } from '../src/core/open-source-uri';
 import { CardSyncService, type AnkiSyncClient, type CardSyncInput } from '../src/services/card-sync';
+import { createInternalLinkResolver } from '../src/services/internal-link-resolver';
 import type { AnkiNoteInfo, AnkiNoteInput } from '../src/services/anki-connect';
 import type { AnkiCardLinkSettings } from '../src/types';
 
@@ -610,5 +611,90 @@ describe('card synchronization', () => {
 		expect(client.createdNotes[0]?.fields.Note).toBe('Cloze Title');
 		expect(client.createdNotes[0]?.fields.Content).toMatch(/^<h1>Cloze card<\/h1>/u);
 		expect(client.createdNotes[0]?.fields.Content).toContain('{{c1::答案}}');
+	});
+});
+
+describe('Internal link synchronization', () => {
+	const resolver = createInternalLinkResolver({
+		vaultName: 'vault',
+		sourcePath: 'cards.md',
+		resolvePath: (target) => (target === 'test1' ? 'test/test1.md' : undefined),
+		cardPathOf: (uid) => (uid === 'acl-1234abcd' ? 'test/test1.md' : undefined),
+	});
+	const escaped = (uri: string): string => uri.replaceAll('&', '&amp;');
+	const noteAnchor = `<a href="${escaped(buildOpenNoteUri('vault', 'test/test1.md'))}">test1</a>`;
+
+	it('writes clickable anchors into basic front and back fields', async () => {
+		const client = new FakeAnkiClient();
+		const card = parseCardBlock('问题 [[test1]]\n?\n答案 [[test1|别名]]');
+		if (card === null) throw new Error('Test card was not parsed.');
+		await expect(service(client).sync(basicInput({ card, resolveInternalLink: resolver })))
+			.resolves.toEqual({ status: 'created', noteId: 100 });
+		expect(client.createdNotes[0]?.fields.Front).toBe(`问题 ${noteAnchor}`);
+		expect(client.createdNotes[0]?.fields.Back).toBe(`答案 <a href="${escaped(buildOpenNoteUri('vault', 'test/test1.md'))}">别名</a>`);
+	});
+
+	it('writes block and card UID anchors into cloze content', async () => {
+		const client = new FakeAnkiClient();
+		const card = parseCardBlock('见 [[test1#^628862]] 与 [[test1#^acl-1234abcd]] {{c1::答案}}');
+		if (card?.type !== 'cloze') throw new Error('Cloze card was not parsed.');
+		await expect(service(client).sync(basicInput({ card, resolveInternalLink: resolver })))
+			.resolves.toEqual({ status: 'created', noteId: 100 });
+		const content = client.createdNotes[0]?.fields.Content ?? '';
+		expect(content).toContain(escaped(buildOpenObsidianUri({ vaultName: 'vault', filePath: 'test/test1.md', block: '628862' })));
+		expect(content).toContain(escaped(buildOpenObsidianUri({ vaultName: 'vault', filePath: 'test/test1.md', uid: 'acl-1234abcd' })));
+	});
+
+	it('keeps unresolved wiki links as plain text', async () => {
+		const client = new FakeAnkiClient();
+		const card = parseCardBlock('问题 [[missing]]\n?\n答案');
+		if (card === null) throw new Error('Test card was not parsed.');
+		await service(client).sync(basicInput({ card, resolveInternalLink: resolver }));
+		expect(client.createdNotes[0]?.fields.Front).toBe('问题 [[missing]]');
+	});
+
+	it('updates an existing note when the resolved link changes', async () => {
+		const client = new FakeAnkiClient();
+		const sync = service(client);
+		const first = parseCardBlock('问题 [[test1]]\n?\n答案');
+		const second = parseCardBlock('问题 [[missing]]\n?\n答案');
+		if (first === null || second === null) throw new Error('Test card was not parsed.');
+		await sync.sync(basicInput({ card: first, resolveInternalLink: resolver }));
+		await expect(sync.sync(basicInput({ card: second, noteIdHint: 100, resolveInternalLink: resolver })))
+			.resolves.toEqual({ status: 'updated', noteId: 100 });
+		expect(client.updatedNotes).toHaveLength(1);
+		expect(client.noteInfoById.get(100)?.fields.Front?.value).toBe('问题 [[missing]]');
+	});
+
+	it('leaves wiki links literal without a resolver', async () => {
+		const client = new FakeAnkiClient();
+		const card = parseCardBlock('问题 [[test1]]\n?\n答案');
+		if (card === null) throw new Error('Test card was not parsed.');
+		await service(client).sync(basicInput({ card }));
+		expect(client.createdNotes[0]?.fields.Front).toBe('问题 [[test1]]');
+	});
+});
+
+describe('Embed transclusion synchronization', () => {
+	it('inlines block embed original text into cloze content', async () => {
+		const client = new FakeAnkiClient();
+		const card = parseCardBlock('![[test1#^8f3453]]\n\nfsfd1{{c1::fds1}}');
+		if (card?.type !== 'cloze') throw new Error('Cloze card was not parsed.');
+		await expect(service(client).sync(basicInput({
+			card,
+			embedMarkdown: new Map([['test1#^8f3453', '今天的天气不错']]),
+		}))).resolves.toEqual({ status: 'created', noteId: 100 });
+		const content = client.createdNotes[0]?.fields.Content ?? '';
+		expect(content).toContain('今天的天气不错');
+		expect(content).toContain('fsfd1{{c1::fds1}}');
+		expect(content).not.toContain('![[test1#^8f3453]]');
+	});
+
+	it('keeps unresolved embeds literal without failing the sync', async () => {
+		const client = new FakeAnkiClient();
+		const card = parseCardBlock('![[test1#^missing]]\n\nfsfd1{{c1::fds1}}');
+		if (card?.type !== 'cloze') throw new Error('Cloze card was not parsed.');
+		await expect(service(client).sync(basicInput({ card }))).resolves.toEqual({ status: 'created', noteId: 100 });
+		expect(client.createdNotes[0]?.fields.Content).toContain('![[test1#^missing]]');
 	});
 });

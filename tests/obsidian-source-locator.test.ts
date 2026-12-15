@@ -166,3 +166,54 @@ describe('Obsidian source locator', () => {
 		await expect(locator.open({ vaultName: host.vaultName, filePath: 'a.md', uid: 'acl-1234abcd' })).rejects.toMatchObject({ code: 'DUPLICATE_CARD_UID' });
 	});
 });
+
+describe('Obsidian source locator anchors', () => {
+	it('positions an ordinary block ID at its line', async () => {
+		const host = new FakeHost();
+		host.files.set('test1.md', '标题\n\n段落内容 ^628862\n\n其他段落');
+		const result = await new ObsidianSourceLocator(host, new CardLocationIndex())
+			.open({ vaultName: host.vaultName, filePath: 'test1.md', block: '628862' });
+		expect(result).toEqual({ path: 'test1.md', line: 2, positioned: true });
+		expect(host.cursors).toEqual([{ line: 2, ch: 0 }]);
+	});
+
+	it('ignores block IDs inside code fences', async () => {
+		const host = new FakeHost();
+		host.files.set('test1.md', '```\n^628862\n```\n真实段落 ^628862');
+		const result = await new ObsidianSourceLocator(host, new CardLocationIndex())
+			.open({ vaultName: host.vaultName, filePath: 'test1.md', block: '628862' });
+		expect(result.line).toBe(3);
+	});
+
+	it('positions a heading with exact match before case-insensitive fallback', async () => {
+		const host = new FakeHost();
+		host.files.set('test1.md', '# Title\n\n正文\n\n## sub title\n\n## Sub Title');
+		const locator = new ObsidianSourceLocator(host, new CardLocationIndex());
+		await expect(locator.open({ vaultName: host.vaultName, filePath: 'test1.md', heading: 'Sub Title' })).resolves.toMatchObject({ line: 6 });
+		await expect(locator.open({ vaultName: host.vaultName, filePath: 'test1.md', heading: 'sub title' })).resolves.toMatchObject({ line: 4 });
+	});
+
+	it('matches headings with closing hashes and collapsed spaces', async () => {
+		const host = new FakeHost();
+		host.files.set('test1.md', '## 标题  一 ##\n正文');
+		const result = await new ObsidianSourceLocator(host, new CardLocationIndex())
+			.open({ vaultName: host.vaultName, filePath: 'test1.md', heading: '标题 一' });
+		expect(result.line).toBe(0);
+	});
+
+	it('opens the file without positioning when the anchor is missing', async () => {
+		const host = new FakeHost();
+		host.files.set('test1.md', '只有正文');
+		const result = await new ObsidianSourceLocator(host, new CardLocationIndex())
+			.open({ vaultName: host.vaultName, filePath: 'test1.md', block: '628862' });
+		expect(result).toEqual({ path: 'test1.md', line: 0, positioned: false });
+		expect(host.opened).toEqual(['test1.md']);
+		expect(host.cursors).toEqual([]);
+	});
+
+	it('reports file not found for anchor requests without candidates', async () => {
+		const host = new FakeHost();
+		await expect(new ObsidianSourceLocator(host, new CardLocationIndex())
+			.open({ vaultName: host.vaultName, filePath: 'missing.md', heading: '标题' })).rejects.toMatchObject({ code: 'SOURCE_FILE_NOT_FOUND' });
+	});
+});

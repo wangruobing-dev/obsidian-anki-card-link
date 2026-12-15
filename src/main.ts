@@ -10,8 +10,12 @@ import {
 import {
 	buildAnkiMediaFilename,
 	encodeArrayBufferAsBase64,
-	extractObsidianImageReferences,
+	findObsidianImageEmbeds,
+	isExternalImageReference,
+	isUnresolvedNoteEmbed,
+	splitEmbedSubpath,
 } from './core/anki-media';
+import { extractTransclusion } from './core/transclusion';
 import {
 	buildClozeReplacement,
 	getClozeContentCursorOffset,
@@ -32,6 +36,7 @@ import { exportMarkdownToWord } from './platform/export-word';
 import { AnkiConnectService } from './services/anki-connect';
 import { CardLocationIndex } from './services/card-location-index';
 import { CardSyncService, type CardSyncResult } from './services/card-sync';
+import { createInternalLinkResolver } from './services/internal-link-resolver';
 import { AppObsidianSourceHost } from './services/obsidian-source-host';
 import { ObsidianSourceLocator } from './services/obsidian-source-locator';
 import { migratePluginData, type PersistedPluginDataV4 } from './services/plugin-data-store';
@@ -537,39 +542,63 @@ export default class AnkiCardLinkPlugin extends Plugin {
 
 	private async syncCard(card: ParsedCard, uid: string, filePath: string): Promise<CardSyncResult> {
 		const anki = this.createAnkiConnect();
-		const imageMedia = await this.uploadCardImages(card, filePath, anki);
+		const { imageMedia, embedMarkdown } = await this.uploadCardImages(card, filePath, anki);
+		const vaultName = this.app.vault.getName();
 		return new CardSyncService(anki, this.settings).sync({
 			card,
 			uid,
 			noteIdHint: card.noteId,
 			title: getCardTitle(filePath),
-			vaultName: this.app.vault.getName(),
+			vaultName,
 			filePath,
 			imageMedia,
+			embedMarkdown,
+			resolveInternalLink: createInternalLinkResolver({
+				vaultName,
+				sourcePath: filePath,
+				resolvePath: (target, sourcePath) => {
+					const destination = this.app.metadataCache.getFirstLinkpathDest(target, sourcePath);
+					return destination instanceof TFile ? destination.path : undefined;
+				},
+				cardPathOf: (cardUid) => this.cardLocations.get(cardUid)?.path,
+			}),
 		});
 	}
 
-	private async uploadCardImages(card: ParsedCard, filePath: string, anki: AnkiConnectService): Promise<Map<string, string>> {
+	private async uploadCardImages(card: ParsedCard, filePath: string, anki: AnkiConnectService): Promise<{ imageMedia: Map<string, string>; embedMarkdown: Map<string, string> }> {
 		const contents = card.type === 'cloze'
 			? [card.content]
 			: card.type === 'choice'
 				? [card.front, card.back, ...card.options]
 				: [card.front, card.back];
-		const references = extractObsidianImageReferences(contents.filter((content): content is string => content !== undefined).join('\n'));
+		const embeds = findObsidianImageEmbeds(contents.filter((content): content is string => content !== undefined).join('\n'));
 		const imageMedia = new Map<string, string>();
-		for (const reference of references) {
-			const imageFile = this.app.metadataCache.getFirstLinkpathDest(reference, filePath);
-			if (!(imageFile instanceof TFile)) {
-				throw new AnkiCardLinkError('IMAGE_NOT_FOUND', `Image attachment was not found: ${reference}.`);
+		const embedMarkdown = new Map<string, string>();
+		const seen = new Set<string>();
+		for (const embed of embeds) {
+			if (seen.has(embed.reference) || isExternalImageReference(embed.reference)) continue;
+			seen.add(embed.reference);
+			const { target, subpath } = splitEmbedSubpath(embed.reference);
+			const file = this.app.metadataCache.getFirstLinkpathDest(target, filePath);
+			if (!(file instanceof TFile)) {
+				if (isUnresolvedNoteEmbed(embed)) continue;
+				throw new AnkiCardLinkError('IMAGE_NOT_FOUND', `Image attachment was not found: ${embed.reference}.`);
 			}
-			if (!isSupportedImageExtension(imageFile.extension)) {
-				throw new AnkiCardLinkError('UNSUPPORTED_IMAGE', `Unsupported image format: ${imageFile.extension}.`);
+			if (isSupportedImageExtension(file.extension)) {
+				const filename = buildAnkiMediaFilename(file.path, file.extension);
+				await anki.storeMediaFile(filename, encodeArrayBufferAsBase64(await this.app.vault.readBinary(file)));
+				imageMedia.set(embed.reference, filename);
+				continue;
 			}
-			const filename = buildAnkiMediaFilename(imageFile.path, imageFile.extension);
-			await anki.storeMediaFile(filename, encodeArrayBufferAsBase64(await this.app.vault.readBinary(imageFile)));
-			imageMedia.set(reference, filename);
+			// 笔记/块/标题嵌入不是图片：按 Obsidian 语义内联原文，避免误报图片缺失。
+			if (embed.style === 'wiki' && file.extension === 'md') {
+				const transcluded = extractTransclusion(await this.app.vault.cachedRead(file), subpath);
+				if (transcluded !== undefined) embedMarkdown.set(embed.reference, transcluded);
+				continue;
+			}
+			throw new AnkiCardLinkError('UNSUPPORTED_IMAGE', `Unsupported image format: ${file.extension}.`);
 		}
-		return imageMedia;
+		return { imageMedia, embedMarkdown };
 	}
 
 	private async flushPendingOpenSource(): Promise<void> {

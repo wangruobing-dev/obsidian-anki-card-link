@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { toAnkiHtml } from '../src/core/anki-content';
+import { createInternalLinkResolver } from '../src/services/internal-link-resolver';
 
 describe('Anki HTML content conversion', () => {
 	const mark = (text: string, background = '#c5d0dc'): string => `<mark style="background-color: ${background}; color: #1f1f1f;">${text}</mark>`;
@@ -235,5 +236,122 @@ describe('Anki HTML content conversion', () => {
 		expect(toAnkiHtml('说明\n| 第一列 | 第二列 |\n| --- | --- |\n| A | B |')).toContain(
 			'说明<table style="border-collapse: collapse; margin: 0.5em auto;">',
 		);
+	});
+});
+
+describe('Anki HTML internal link conversion', () => {
+	const resolve = (target: string, subpath: string | undefined): string | undefined => {
+		if (target === 'missing' || target === 'missing.md') return undefined;
+		const file = target.length === 0 ? 'self.md' : target.endsWith('.md') ? target : `${target}.md`;
+		return `obsidian://open?vault=V&file=${file}${subpath === undefined ? '' : `#${subpath}`}`;
+	};
+	const anchor = (file: string, label: string, subpath = ''): string =>
+		`<a href="obsidian://open?vault=V&amp;file=${file}${subpath}">${label}</a>`;
+
+	it.each([
+		['[[test1]]', anchor('test1.md', 'test1')],
+		['[[test1|别名]]', anchor('test1.md', '别名')],
+		['[[test1#^628862]]', anchor('test1.md', 'test1#^628862', '#^628862')],
+		['[[test1#标题]]', anchor('test1.md', 'test1#标题', '#标题')],
+		['[[#本地标题]]', anchor('self.md', '#本地标题', '#本地标题')],
+		['[[test1|**重点**]]', anchor('test1.md', '<strong>重点</strong>')],
+		['[文字](test1.md)', anchor('test1.md', '文字')],
+		['[文字](test1.md#^abc)', anchor('test1.md', '文字', '#^abc')],
+		['[文字](<test 1.md>)', anchor('test 1.md', '文字')],
+		['[文字](test%201.md)', anchor('test 1.md', '文字')],
+	])('renders resolvable internal links as anchors: %s', (source, html) => {
+		expect(toAnkiHtml(source, undefined, resolve)).toBe(html);
+	});
+
+	it.each([
+		'[[missing]]',
+		'[[missing#^628862]]',
+		'[文字](missing.md)',
+		'[邮件](mailto:a@b.c)',
+		'[脚本](javascript:alert(1))',
+	])('keeps unresolved or non-local targets as text: %s', (source) => {
+		expect(toAnkiHtml(source, undefined, resolve)).toBe(source);
+	});
+
+	it('keeps wiki links literal when no resolver is provided', () => {
+		expect(toAnkiHtml('[[test1]] 与 [文字](test1.md)')).toBe('[[test1]] 与 [文字](test1.md)');
+	});
+
+	it('does not convert embeds, code, fenced code or math-adjacent wiki links incorrectly', () => {
+		expect(toAnkiHtml('![[test1]]', undefined, resolve)).toBe('![[test1]]');
+		expect(toAnkiHtml('`[[test1]]`', undefined, resolve)).toBe('<code>[[test1]]</code>');
+		expect(toAnkiHtml('```text\n[[test1]]\n```', undefined, resolve)).toContain('<code class="language-text">[[test1]]</code>');
+		expect(toAnkiHtml('$x^2$ [[test1]]', undefined, resolve)).toBe(`\\(x^2\\) ${anchor('test1.md', 'test1')}`);
+		expect(toAnkiHtml('{{c1::[[test1]]}}', undefined, resolve)).toBe(`{{c1::${anchor('test1.md', 'test1')}}}`);
+	});
+
+	it('renders wiki links inside highlights and tables with escaped alias pipes', () => {
+		expect(toAnkiHtml('==[[test1]]==', undefined, resolve)).toBe(
+			`<mark style="background-color: #c5d0dc; color: #1f1f1f;">${anchor('test1.md', 'test1')}</mark>`,
+		);
+		expect(toAnkiHtml('| 链接 |\n| --- |\n| [[test1\\|别名]] |', undefined, resolve)).toContain(anchor('test1.md', '别名'));
+	});
+
+	it('keeps http links unchanged when a resolver is provided', () => {
+		expect(toAnkiHtml('[来源](https://example.com/?a=1&b=2)', undefined, resolve))
+			.toBe('<a href="https://example.com/?a=1&amp;b=2">来源</a>');
+	});
+});
+
+describe('Anki HTML embed transclusion', () => {
+	const embeds = new Map([
+		['test1#^8f3453', '今天的天气不错'],
+		['test1#真的吗', '## 真的吗\n正文'],
+		['multi', '**重点**\n第二行'],
+		['linked', '见 [[test1]]'],
+	]);
+	const resolve = (target: string): string | undefined =>
+		target === 'test1' ? 'obsidian://open?vault=V&file=test1.md' : undefined;
+
+	it('inlines block embed original text instead of failing as a missing image', () => {
+		expect(toAnkiHtml('前 ![[test1#^8f3453]] 后', undefined, undefined, embeds)).toBe('前 今天的天气不错 后');
+	});
+
+	it('inlines heading embeds as rendered sections and multiline blocks with formatting', () => {
+		expect(toAnkiHtml('![[test1#真的吗]]', undefined, undefined, embeds)).toBe('<h2>真的吗</h2>正文');
+		expect(toAnkiHtml('![[multi]]', undefined, undefined, embeds)).toBe('<strong>重点</strong><br>第二行');
+	});
+
+	it('links an embedded block to its precise Obsidian source', () => {
+		const resolver = createInternalLinkResolver({
+			vaultName: 'Test Vault', sourcePath: 'test/test2.md',
+			resolvePath: (target) => target === 'test1' ? 'test/test1.md' : undefined,
+			cardPathOf: () => undefined,
+		});
+		const html = toAnkiHtml('![[test1#^8f3453]]', undefined, resolver, embeds);
+		expect(html).toContain('block=8f3453');
+		expect(html).toMatch(/^<a href="obsidian:\/\/anki-card-link-open\?.*">今天的天气不错<\/a>$/u);
+	});
+
+	it('preserves existing links and formatting without nesting anchors', () => {
+		const sources = new Map([['source#^block', '说明 **重点**，见 [网站](https://example.com) 和 [[test1]]']]);
+		const resolver = (target: string, subpath: string | undefined): string | undefined =>
+			target === 'source' ? `obsidian://open?block=${subpath ?? ''}&x=1` :
+				target === 'test1' ? 'obsidian://open?file=test1' : undefined;
+		const html = toAnkiHtml('![[source#^block]]', undefined, resolver, sources);
+		expect(html).toContain('<strong><a href="obsidian://open?block=^block&amp;x=1">重点</a></strong>');
+		expect(html).toContain('<a href="https://example.com">网站</a>');
+		expect(html).toContain('<a href="obsidian://open?file=test1">test1</a>');
+		expect(html).not.toMatch(/<a\b[^>]*>[^<]*<a\b/u);
+	});
+
+	it('converts internal links inside transcluded content', () => {
+		expect(toAnkiHtml('![[linked]]', undefined, resolve, embeds))
+			.toBe('见 <a href="obsidian://open?vault=V&amp;file=test1.md">test1</a>');
+	});
+
+	it('keeps unresolved embeds literal and prefers uploaded images over transclusion', () => {
+		expect(toAnkiHtml('![[missing#^x]]', undefined, undefined, embeds)).toBe('![[missing#^x]]');
+		expect(toAnkiHtml('![[test1#^8f3453]]', new Map([['test1#^8f3453', 'media.png']]), undefined, embeds))
+			.toBe('<img src="media.png">');
+	});
+
+	it('keeps embeds inside code literal', () => {
+		expect(toAnkiHtml('`![[test1#^8f3453]]`', undefined, undefined, embeds)).toBe('<code>![[test1#^8f3453]]</code>');
 	});
 });

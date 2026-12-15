@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.6.9 - 2026-12-15
+
+- Make Obsidian internal note, heading and block links clickable in synchronized Anki cards, with precise source navigation.
+- Inline note, heading and block embeds, link their text back to the source, and preserve existing links and formatting.
+- Exclude note frontmatter from embedded blocks and preserve unsupported or unresolved references safely.
+- Add synchronization, rendering and source-location regression coverage.
+
 ## 1.6.8 - 2026-12-14
 
 - Improve reading-review performance for large notes by reusing parsed models and preparing plain Cloze masks while idle.

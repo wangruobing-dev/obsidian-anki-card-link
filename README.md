@@ -190,6 +190,12 @@ The URI keeps Obsidian's `vault` parameter so the correct vault can open during 
 
 The index is only a cache. It is updated after successful synchronization and on file/folder rename, move, and delete events. If both the URI path and index are stale, synchronize the card again.
 
+### Internal links inside card content
+
+During synchronization, Obsidian internal links in card content become clickable links in Anki: `[[note]]`, `[[note|alias]]`, `[[note#heading]]`, `[[note#^block]]`, same-file `[[#heading]]`, and local Markdown links such as `[text](note.md)`. Plain note links use the standard `obsidian://open?vault=…&file=…` URI. Heading and block links use the plugin protocol with a `heading` or `block` parameter and position the editor at that line; when the block ID is a synchronized card UID in the target file, the existing card-level positioning is used instead. Links whose target cannot be resolved stay plain text, and links inside code and math are not converted. Existing notes pick up the anchors on their next synchronization; no template change is required.
+
+Note, block, and heading embeds (`![[note]]`, `![[note#^block]]`, `![[note#heading]]`) are not images: synchronization inlines the referenced original text exactly as Obsidian displays it (block paragraph, heading section, or whole note without frontmatter). The embedded text links back to the source note, heading, or block when the destination is resolved; links already inside the embedded content remain separate. Embeds whose target cannot be found keep their literal text instead of failing the synchronization with a missing-image error.
+
 ## Gradual legacy migration
 
 Legacy standalone and inline block IDs, old `obsidian://anki-card-link` note links, legacy UID tags, and Advanced URI `block` fields remain readable. The plugin does not rewrite the vault at startup. A card is migrated only after its explicit synchronization succeeds; failed or untouched cards keep their old format.

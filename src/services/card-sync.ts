@@ -1,4 +1,4 @@
-import { toAnkiHtml } from '../core/anki-content';
+import { toAnkiHtml, type InternalLinkResolver } from '../core/anki-content';
 import { buildOpenObsidianUri } from '../core/open-source-uri';
 import { buildFolderDeckName } from '../core/deck-name';
 import type { ParsedCard } from '../core/card-parser';
@@ -26,6 +26,8 @@ export interface CardSyncInput {
 	vaultName: string;
 	filePath: string;
 	imageMedia?: ReadonlyMap<string, string>;
+	embedMarkdown?: ReadonlyMap<string, string>;
+	resolveInternalLink?: InternalLinkResolver;
 }
 
 export interface SyncConfigurationResult {
@@ -276,6 +278,8 @@ export class CardSyncService {
 	}
 
 	private buildFields(input: CardSyncInput): Record<string, string> {
+		const resolve = input.resolveInternalLink;
+		const embeds = input.embedMarkdown;
 		const uri = buildOpenObsidianUri({
 			vaultName: input.vaultName,
 			filePath: input.filePath,
@@ -287,10 +291,10 @@ export class CardSyncService {
 				throw new AnkiCardLinkError('INVALID_CLOZE', 'Cloze card does not contain content.');
 			}
 			const fields: Record<string, string> = {
-				[this.settings.clozeContentField]: toAnkiHtml(prependFileHeading(content, input.filePath), input.imageMedia),
+				[this.settings.clozeContentField]: toAnkiHtml(prependFileHeading(content, input.filePath), input.imageMedia, resolve, embeds),
 			};
 			if (this.settings.clozeTitleField.trim().length > 0) {
-				fields[this.settings.clozeTitleField] = toAnkiHtml(input.title);
+				fields[this.settings.clozeTitleField] = toAnkiHtml(input.title, undefined, resolve, embeds);
 			}
 			if (this.settings.clozeObsidianUriField.trim().length > 0) {
 				fields[this.settings.clozeObsidianUriField] = uri;
@@ -300,14 +304,14 @@ export class CardSyncService {
 		if (input.card.type === 'choice') {
 			const fields: Record<string, string> = {
 				[this.settings.choiceCardIdField]: input.uid,
-				[this.settings.choiceTitleField]: toAnkiHtml(input.title),
-				[this.settings.choiceFrontField]: toAnkiHtml(input.card.front, input.imageMedia),
-				[this.settings.choiceBackField]: toAnkiHtml(input.card.back, input.imageMedia),
+				[this.settings.choiceTitleField]: toAnkiHtml(input.title, undefined, resolve, embeds),
+				[this.settings.choiceFrontField]: toAnkiHtml(input.card.front, input.imageMedia, resolve, embeds),
+				[this.settings.choiceBackField]: toAnkiHtml(input.card.back, input.imageMedia, resolve, embeds),
 				[this.settings.choiceObsidianUrlField]: uri,
 				[this.settings.choiceCorrectAnswerField]: input.card.correctAnswers.join(','),
 			};
 			for (const [index, field] of this.getChoiceOptionFields().entries()) {
-				fields[field] = toAnkiHtml(input.card.options[index] ?? '', input.imageMedia);
+				fields[field] = toAnkiHtml(input.card.options[index] ?? '', input.imageMedia, resolve, embeds);
 			}
 			return fields;
 		}
@@ -316,9 +320,9 @@ export class CardSyncService {
 			throw new AnkiCardLinkError('INVALID_CARD', 'Basic card fields are missing.');
 		}
 		return {
-			[this.settings.basicTitleField]: toAnkiHtml(input.title),
-			[this.settings.basicFrontField]: toAnkiHtml(input.card.front, input.imageMedia),
-			[this.settings.basicBackField]: toAnkiHtml(input.card.back, input.imageMedia),
+			[this.settings.basicTitleField]: toAnkiHtml(input.title, undefined, resolve, embeds),
+			[this.settings.basicFrontField]: toAnkiHtml(input.card.front, input.imageMedia, resolve, embeds),
+			[this.settings.basicBackField]: toAnkiHtml(input.card.back, input.imageMedia, resolve, embeds),
 			[this.settings.basicObsidianUriField]: uri,
 		};
 	}
