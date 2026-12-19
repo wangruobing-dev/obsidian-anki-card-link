@@ -30,15 +30,15 @@ describe('cloze editor helpers', () => {
 		const result = insertClozeRegion(source, 0, source.length);
 		expect(result).toMatchObject({
 			ok: true,
-			markdown: `${CLOZE_REGION_MARKER}\n\n${source}`,
+			markdown: `\n${CLOZE_REGION_MARKER}\n\n${source}`,
 		});
 		if (result.ok) expect(result.markdown.slice(result.selectionStart, result.selectionEnd)).toBe(source);
 	});
 
 	it('inserts an empty region and places the cursor on the editable body line', () => {
 		const result = insertClozeRegion('', 0, 0);
-		expect(result).toMatchObject({ ok: true, markdown: `${CLOZE_REGION_MARKER}\n` });
-		if (result.ok) expect(result.markdown.slice(0, result.selectionStart)).toBe(`${CLOZE_REGION_MARKER}\n`);
+		expect(result).toMatchObject({ ok: true, markdown: `\n${CLOZE_REGION_MARKER}\n` });
+		if (result.ok) expect(result.markdown.slice(0, result.selectionStart)).toBe(`\n${CLOZE_REGION_MARKER}\n`);
 	});
 
 	it.each([
@@ -48,7 +48,7 @@ describe('cloze editor helpers', () => {
 		const source = `前${eol}正文${eol}后`;
 		const start = source.indexOf('正文');
 		const result = insertClozeRegion(source, start, start + 2);
-		expect(result.ok && result.markdown.includes(`${CLOZE_REGION_MARKER}${eol}${eol}正文`)).toBe(true);
+		expect(result.ok && result.markdown.includes(`\n${CLOZE_REGION_MARKER}${eol}${eol}正文`)).toBe(true);
 		if (result.ok && eol === '\r\n') expect(result.markdown.replaceAll('\r\n', '')).not.toContain('\n');
 	});
 
@@ -57,13 +57,13 @@ describe('cloze editor helpers', () => {
 		const start = source.indexOf('选中');
 		const end = start + '选中文字'.length;
 		const result = insertClozeRegion(source, start, end);
-		expect(result.ok && result.markdown).toBe(`前缀\n${CLOZE_REGION_MARKER}\n\n选中文字\n后缀`);
+		expect(result.ok && result.markdown).toBe(`前缀\n\n${CLOZE_REGION_MARKER}\n\n选中文字\n后缀`);
 	});
 
 	it('allows inserting the next single marker after an existing single-marker card', () => {
-		const source = `${CLOZE_REGION_MARKER}\n第一张 {{c1::答案}}\n`;
+		const source = `\n${CLOZE_REGION_MARKER}\n第一张 {{c1::答案}}\n`;
 		const result = insertClozeRegion(source, source.length, source.length);
-		expect(result).toMatchObject({ ok: true, markdown: `${source}${CLOZE_REGION_MARKER}\n` });
+		expect(result).toMatchObject({ ok: true, markdown: `${source}\n${CLOZE_REGION_MARKER}\n` });
 	});
 
 	it('rejects a cursor inside an existing region', () => {

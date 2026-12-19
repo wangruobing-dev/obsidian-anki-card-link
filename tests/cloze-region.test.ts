@@ -105,6 +105,17 @@ describe('explicit Cloze note regions', () => {
 });
 
 describe('single-marker Cloze note regions', () => {
+	it('ignores YAML delimiters and the retired HTML separator', () => {
+		const source = '---\ntags: []\n---\n{{c1::A}}\n<!-- anki-card-link:cloze -->\n{{c2::B}}';
+		expect(findClozeRegionMarkers(source)).toEqual([]);
+		expect(parseCards(source)).toHaveLength(1);
+	});
+
+	it('splits only on standalone body rules outside fences', () => {
+		const source = '---\ntags: []\n---\n{{c1::A}} ---\n~~~\n---\n~~~\n  --- \nQ::A\n---\n{{c1::B}}';
+		expect(parseCards(source).map((card) => card.type)).toEqual(['cloze', 'basic', 'cloze']);
+	});
+
 	it('uses a leading separator with no content above as one compatible card below it', () => {
 		const source = `${CLOZE_REGION_MARKER}\n\n# JVM\n\nJVM 是 {{c1::Java Virtual Machine}}。`;
 		expect(parseCards(source)).toEqual([

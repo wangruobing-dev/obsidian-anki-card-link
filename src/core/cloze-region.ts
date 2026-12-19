@@ -3,11 +3,11 @@ import type { ErrorCode } from '../types';
 
 export const CLOZE_REGION_START = '<!-- anki-card-link:cloze:start -->';
 export const CLOZE_REGION_END = '<!-- anki-card-link:cloze:end -->';
-export const CLOZE_REGION_MARKER = '<!-- anki-card-link:cloze -->';
+export const CLOZE_REGION_MARKER = '---';
 
 const START_MARKER = /^\s*<!--\s*anki-card-link:cloze:start\s*-->\s*$/u;
 const END_MARKER = /^\s*<!--\s*anki-card-link:cloze:end\s*-->\s*$/u;
-const REGION_MARKER = /^\s*<!--\s*anki-card-link:cloze\s*-->\s*$/u;
+const REGION_MARKER = /^\s*---\s*$/u;
 const CLOZE_TOKEN = /\{\{c([1-9]\d*)::([^{}]+?)(?:::[^{}]*?)?\}\}/gu;
 
 export interface ClozeRegionMarker {
@@ -55,7 +55,9 @@ export function findClozeRegionMarkers(markdown: string): ClozeRegionMarker[] {
 	const lines = markdown.split(/\r?\n/u);
 	const fencedLines = getFencedLines(lines);
 	const markers: ClozeRegionMarker[] = [];
-	for (let line = 0; line < lines.length; line += 1) {
+	const body = getMarkdownBodyRange(lines);
+	if (!body) return markers;
+	for (let line = body.startLine; line <= body.endLine; line += 1) {
 		if (fencedLines.has(line)) {
 			continue;
 		}

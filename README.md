@@ -83,10 +83,12 @@ This is one Cloze note.
 
 The JVM is the {{c1::Java Virtual Machine}}.
 
-<!-- anki-card-link:cloze -->
+---
 
 This is another {{c1::Cloze note}}.
 ```
+
+Place `---` between notes with blank lines on both sides. A first-line rule can open YAML frontmatter. Rules in fenced code are ignored. Before syncing, replace legacy `<!-- anki-card-link:cloze -->` separators with `---`. The old comment no longer splits notes.
 
 - Each marker separates the Cloze note above it from the Cloze note below it. The file start, adjacent markers, and EOF are the outer boundaries.
 - The marker must occupy its own line and is not synchronized to Anki.

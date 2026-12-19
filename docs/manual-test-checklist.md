@@ -4,7 +4,7 @@ Complete this checklist before publishing the next version. Record the Obsidian,
 
 ## Cloze note regions and editor commands
 
-- [ ] One `<!-- anki-card-link:cloze -->` marker separates valid Cloze content above and below it into two cards spanning blank lines, headings, lists, quotes, tables, formulas, Wiki images, and fenced code.
+- [ ] One `---` marker separates valid Cloze content above and below it into two cards spanning blank lines, headings, lists, quotes, tables, formulas, Wiki images, and fenced code.
 - [ ] Repeating the separator creates independent segments; their UIDs, noteIds, buttons, Content, and numbering scopes remain independent.
 - [ ] Legacy paired start/end regions remain readable and synchronizable without automatic migration.
 - [ ] Basic and Choice cards outside explicit regions still synchronize; Basic/Choice syntax inside a region stays ordinary Cloze Content.

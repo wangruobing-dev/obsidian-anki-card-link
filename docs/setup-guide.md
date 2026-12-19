@@ -176,10 +176,12 @@ This is one Cloze note.
 
 The JVM is the {{c1::Java Virtual Machine}}.
 
-<!-- anki-card-link:cloze -->
+---
 
 This is another {{c1::Cloze note}}.
 ```
+
+Place `---` between notes with blank lines on both sides. A first-line rule can open YAML frontmatter. Rules in fenced code are ignored. Before syncing, replace legacy `<!-- anki-card-link:cloze -->` separators with `---`. The old comment no longer splits notes.
 
 Each marker is a separator: content above the first marker is the first segment, content between markers forms later segments, and content after the final marker is the final segment. The marker must occupy its own line and never enters Anki `Content`. Basic separators, Choice syntax, headings, lists, images, formulas, and fenced code inside a valid Cloze segment remain ordinary Cloze Content. Cloze-looking code examples do not validate a segment or create a review card by themselves. Once a segment contains a valid Cloze, reading review also masks its fenced-code Cloze while preserving code rendering.
 

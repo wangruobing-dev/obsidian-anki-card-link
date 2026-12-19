@@ -269,7 +269,7 @@ describe('reading review model', () => {
 	});
 
 	it('keeps multiple single-marker cards in document reveal order', () => {
-		const source = `${CLOZE_REGION_MARKER}\n{{c1::一}} {{c2::二}}\n\n${CLOZE_REGION_MARKER}\n{{c1::三}}`;
+		const source = `{{c1::一}} {{c2::二}}\n\n${CLOZE_REGION_MARKER}\n{{c1::三}}`;
 		expect(buildReadingReviewModel(source, DEFAULT_CARD_SYNTAX).masks.map((mask) => mask.answer)).toEqual(['一', '二', '三']);
 	});
 

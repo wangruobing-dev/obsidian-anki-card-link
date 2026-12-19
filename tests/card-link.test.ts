@@ -139,7 +139,7 @@ describe('card links in Markdown', () => {
 		const linked = ensureCardLink(source, parseCards(source)[0]!, { uid: 'acl-1234abcd', noteId: 10 }, 'Open');
 		expect(linked).toBe(`${source}\n\n[Open](obsidian://anki-card-link?type=nid&value=10&uid=acl-1234abcd&v=2)`);
 		const updated = ensureCardLink(linked, parseCards(linked)[0]!, { uid: 'acl-1234abcd', noteId: 20 }, 'Updated');
-		expect(updated.match(/<!-- anki-card-link:cloze -->/gu)).toHaveLength(1);
+		expect(updated.match(/^---$/gmu)).toHaveLength(1);
 		expect(updated.match(/obsidian:\/\/anki-card-link/gu)).toHaveLength(1);
 		expect(updated).toContain('value=20');
 	});
@@ -149,7 +149,7 @@ describe('card links in Markdown', () => {
 		const cards = parseCards(source);
 		let updated = ensureCardLink(source, cards[1]!, { uid: 'acl-22222222', noteId: 2 }, 'Two');
 		updated = ensureCardLink(updated, cards[0]!, { uid: 'acl-11111111', noteId: 1 }, 'One');
-		expect(updated.match(/<!-- anki-card-link:cloze -->/gu)).toHaveLength(1);
+		expect(updated.match(/^---$/gmu)).toHaveLength(1);
 		expect(updated.match(/obsidian:\/\/anki-card-link/gu)).toHaveLength(2);
 		expect(parseCards(updated).map((card) => card.uid)).toEqual(['acl-11111111', 'acl-22222222']);
 	});

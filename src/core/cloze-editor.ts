@@ -2,6 +2,7 @@ import { getClozeNumbers } from './card-parser';
 import {
 	buildClozeRegionWrapper,
 	CLOZE_REGION_MARKER,
+	isClozeRegionMarkerLine,
 	parseClozeRegions,
 } from './cloze-region';
 
@@ -43,7 +44,7 @@ export function insertClozeRegion(
 	);
 	const startLine = offsetToLine(markdown, start);
 	const endLine = offsetToLine(markdown, Math.max(start, end - 1));
-	if (start !== end && /(^|\r?\n)\s*<!--\s*anki-card-link:cloze(?::(?:start|end))?\s*-->\s*(?=\r?\n|$)/u.test(markdown.slice(start, end))) {
+	if (start !== end && markdown.slice(start, end).split(/\r?\n/u).some(isClozeRegionMarkerLine)) {
 		return { ok: false, reason: 'overlap-region' };
 	}
 	if (start === end) {
@@ -56,7 +57,10 @@ export function insertClozeRegion(
 
 	const lineEnding: '\n' | '\r\n' = markdown.includes('\r\n') ? '\r\n' : '\n';
 	const selection = markdown.slice(start, end);
-	const before = start > 0 && markdown[start - 1] !== '\n' ? lineEnding : '';
+	// Avoid frontmatter and Setext headings.
+	const prefix = markdown.slice(0, start);
+	const before = prefix.endsWith(lineEnding + lineEnding) ? ''
+		: start === 0 || prefix.endsWith('\n') ? lineEnding : lineEnding + lineEnding;
 	const nextCharacter = markdown[end];
 	const after = end < markdown.length && nextCharacter !== '\n' && nextCharacter !== '\r' ? lineEnding : '';
 	const wrapper = buildClozeRegionWrapper(selection, lineEnding);

@@ -691,7 +691,7 @@ function findLineBlocks(lines: string[], startAtLine = 0): LineBlock[] {
 			}
 		}
 		const isBoundary = index === lines.length || (!wasInsideFence && fence === undefined && (
-			line.trim().length === 0 || /^#{1,6}\s+/u.test(line)
+			line.trim().length === 0 || line.trim() === '---' || /^#{1,6}\s+/u.test(line)
 		));
 		if (!isBoundary) {
 			startLine ??= index;

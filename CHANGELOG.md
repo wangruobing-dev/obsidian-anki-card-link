@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.7.0 - 2026-12-19
+
+- **Migration required before syncing**. Replace standalone `<!-- anki-card-link:cloze -->` comments with `---` between Cloze notes. The old single comment no longer separates notes.
+- Leave blank lines around each rule. YAML frontmatter, fenced examples and paired Cloze regions remain protected.
+- The region insertion command adds a Markdown rule with spacing to avoid Setext headings.
+
 ## 1.6.9 - 2026-12-15
 
 - Make Obsidian internal note, heading and block links clickable in synchronized Anki cards, with precise source navigation.
