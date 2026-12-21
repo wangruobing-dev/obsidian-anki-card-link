@@ -66,6 +66,24 @@
 	border-radius: 4px;
 }
 
+.acl-delete-row {
+	display: flex;
+	align-items: center;
+	gap: var(--size-4-2);
+	padding: var(--size-4-2);
+	overflow-wrap: anywhere;
+	cursor: pointer;
+}
+
+.acl-delete-row:hover {
+	background: var(--background-modifier-hover);
+}
+
+.acl-delete-row small {
+	color: var(--text-muted);
+}
+
+.acl-delete-list,
 .anki-card-link-feishu-picker__tree {
 	max-height: min(55vh, 32rem);
 	overflow-y: auto;

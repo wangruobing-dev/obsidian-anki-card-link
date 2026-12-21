@@ -34,6 +34,8 @@ import { OPEN_ANKI_PROTOCOL_ACTION, parseProtocolParams } from './core/uri-parse
 import { createPlatformRouter } from './platform/router';
 import { exportMarkdownToWord } from './platform/export-word';
 import { AnkiConnectService } from './services/anki-connect';
+import { collectDeleteTargets, deleteLinkedNotes, type DeleteSource, type DeleteTarget } from './services/card-delete';
+import { DeleteNotesModal } from './ui/delete-notes-modal';
 import { CardLocationIndex } from './services/card-location-index';
 import { CardSyncService, type CardSyncResult } from './services/card-sync';
 import { createInternalLinkResolver } from './services/internal-link-resolver';
@@ -143,6 +145,10 @@ export default class AnkiCardLinkPlugin extends Plugin {
 		this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
 			if (!(file instanceof TFile) || file.extension !== 'md') return;
 			const strings = getStrings(this.settings.language);
+			if (Platform.isDesktopApp) {
+				menu.addItem((item) => item.setTitle(strings.commands.deleteFiles).setIcon('trash-2')
+					.onClick(() => void this.chooseAnkiNotes([file])));
+			}
 			menu.addItem((item) => item
 				.setTitle(strings.commands.syncCurrentNoteToFeishu)
 				.setIcon('upload')
@@ -155,6 +161,13 @@ export default class AnkiCardLinkPlugin extends Plugin {
 				.setTitle(strings.commands.syncMultipleNotesToFeishu)
 				.setIcon('files')
 				.onClick(() => this.openFeishuBatchSync()));
+		}));
+
+		this.registerEvent(this.app.workspace.on('files-menu', (menu, files) => {
+			const markdown = files.filter((file): file is TFile => file instanceof TFile && file.extension === 'md');
+			if (!Platform.isDesktopApp || !markdown.length) return;
+			menu.addItem((item) => item.setTitle(getStrings(this.settings.language).commands.deleteFiles).setIcon('trash-2')
+				.onClick(() => void this.chooseAnkiNotes(markdown)));
 		}));
 
 		this.registerEditorExtension(createEditorReviewExtension(
@@ -198,6 +211,16 @@ export default class AnkiCardLinkPlugin extends Plugin {
 		}
 		this.addCommand({ id: 'insert-link', name: strings.commands.insertLink, editorCallback: (editor: Editor) => new InsertLinkModal(this.app, this, editor).open() });
 		this.addCommand({ id: 'open-link', name: strings.commands.openLink, callback: () => new OpenLinkModal(this.app, this).open() });
+		this.addCommand({
+			id: 'delete-current-anki-note',
+			name: strings.commands.deleteCurrent,
+			editorCallback: (editor, context) => void this.chooseAnkiNotes([], { editor, context, cursor: editor.getCursor().line }),
+		});
+		this.addCommand({
+			id: 'delete-anki-notes-in-file',
+			name: strings.commands.deleteFile,
+			editorCallback: (editor, context) => void this.chooseAnkiNotes([], { editor, context }),
+		});
 		this.addCommand({ id: 'sync-current-card', name: strings.commands.syncCurrentCard, editorCallback: (editor, context) => void this.syncCurrentCard(editor, context) });
 		this.addCommand({ id: 'sync-current-file', name: strings.commands.syncCurrentFile, editorCallback: (editor, context) => void this.syncCurrentFile(editor, context) });
 		this.addCommand({
@@ -428,6 +451,64 @@ export default class AnkiCardLinkPlugin extends Plugin {
 			this.showNotice(result.choiceWarning === undefined
 				? strings.notices.syncConfigurationOk
 				: strings.notices.syncConfigurationChoiceWarning(getLocalizedErrorMessage(result.choiceWarning, this.settings.language)));
+		} catch (error) {
+			this.handleError(error);
+		}
+	}
+
+	private async chooseAnkiNotes(files: TFile[], active?: { editor: Editor; context: MarkdownFileInfo; cursor?: number }): Promise<void> {
+		try {
+			this.requireDesktopSync();
+			const targets: DeleteTarget[] = [];
+			const vault = this.app.vault;
+			for (const file of active ? [this.requireMarkdownFile(active.context)] : files) {
+				const path = file.path;
+				const read = async () => {
+					if (file.path !== path || (active && active.context.file !== file)) return '';
+					return active ? active.editor.getValue() : vault.read(file);
+				};
+				const source: DeleteSource = {
+					path, text: await read(), read,
+					replace: async (original, updated) => {
+						if (file.path !== path) return false;
+						if (active) {
+							if (active.context.file !== file || active.editor.getValue() !== original) return false;
+							active.editor.setValue(updated);
+							return true;
+						}
+						let applied = false;
+						await vault.process(file, (current) => {
+							applied = current === original;
+							return applied ? updated : current;
+						});
+						return applied;
+					},
+				};
+				targets.push(...collectDeleteTargets(source, this.settings, active?.cursor));
+			}
+			if (!targets.length) {
+				new Notice(getStrings(this.settings.language).deletion.empty);
+				return;
+			}
+			new DeleteNotesModal(this.app, this.settings.language, targets, (selected) => void this.deleteAnkiNotes(selected)).open();
+		} catch (error) {
+			this.handleError(error);
+		}
+	}
+
+	private async deleteAnkiNotes(targets: DeleteTarget[]): Promise<void> {
+		try {
+			const labels = getStrings(this.settings.language).deletion;
+			const { deleted, cleaned, errors } = await deleteLinkedNotes(targets, this.createAnkiConnect(), this.settings, this.app.vault.getName());
+			const skipped = targets.length - deleted.length;
+			const lines = [labels.report(deleted.length, skipped, deleted.length - cleaned.length)];
+			if (skipped) lines.push(labels.check);
+			for (const item of targets) {
+				if (!cleaned.includes(item)) lines.push(item.source.path + ' · ID ' + item.noteId);
+			}
+			new Notice([...lines.slice(0, 7), ...errors.slice(0, 2)].join('\n'), 10000);
+			for (const item of cleaned) this.cardLocations.remove(item.uid, item.source.path);
+			if (cleaned.length) await this.savePluginData();
 		} catch (error) {
 			this.handleError(error);
 		}

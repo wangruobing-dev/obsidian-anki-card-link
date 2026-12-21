@@ -10,6 +10,8 @@ export const LOCALIZED_COMMAND_IDS = [
 	'open-link',
 	'sync-current-card',
 	'sync-current-file',
+	'delete-current-anki-note',
+	'delete-anki-notes-in-file',
 	'cloze-next-number',
 	'cloze-current-number',
 	'insert-cloze-region',

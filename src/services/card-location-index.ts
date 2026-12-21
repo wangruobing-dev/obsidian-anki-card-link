@@ -38,6 +38,10 @@ export class CardLocationIndex {
 		return changed;
 	}
 
+	remove(uid: string, path: string): void {
+		if (this.records[uid]?.path === path) delete this.records[uid];
+	}
+
 	removePath(path: string): number {
 		const prefix = `${path.replace(/\/$/u, '')}/`;
 		let removed = 0;

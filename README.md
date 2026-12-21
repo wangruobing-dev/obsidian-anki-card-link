@@ -176,7 +176,13 @@ With folder-based naming disabled, new cards use **Default deck name** and exist
 
 Every synchronization ends with a detailed report listing created, updated, skipped, and failed cards. The report closes after five seconds, remains visible while hovered, and can be dismissed by clicking it.
 
-Synchronization is manual and one-way. The plugin does not sync Anki edits back to Obsidian, delete Anki notes, run in real time, scan the entire vault, modify templates, or read the Anki database directly.
+Synchronization is manual and one-way. It never automatically deletes Anki notes or reads the Anki database directly.
+
+#### Delete linked Anki notes on desktop
+
+With Anki and AnkiConnect running, place the cursor in a card and run **Delete the Anki note for the current card**. For a batch, run **Select Anki notes to delete in the current file** or right-click one or more Markdown files in the file explorer and choose **Delete linked Anki notes…**. Check the previews and IDs, select the notes and confirm.
+
+Deleting a note removes all its cards, including every cloze. The plugin checks the note ID, model, UID, vault and source path. If the file moved, sync it first. Only verified deletions remove link buttons. Markdown content stays in place, so syncing again creates new notes with no previous scheduling.
 
 ## Anki → Obsidian navigation
 

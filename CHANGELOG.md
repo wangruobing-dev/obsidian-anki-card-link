@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.8.0 - 2026-12-21
+
+- Delete linked Anki notes on desktop from the current card, a selection within one file, or multiple Markdown files in the file explorer.
+- Review the source paths, previews and note IDs before confirming. Deleting a note removes all its cards, including every cloze.
+- Check the model, UID, vault and source path before deletion. Remove only confirmed link buttons from unchanged Markdown and report skipped notes or write conflicts.
+
 ## 1.7.0 - 2026-12-19
 
 - **Migration required before syncing**. Replace standalone `<!-- anki-card-link:cloze -->` comments with `---` between Cloze notes. The old single comment no longer separates notes.

@@ -90,6 +90,10 @@ export class AnkiConnectService {
 		return this.invoke<AnkiNoteInfo[]>('notesInfo', { notes: noteIds });
 	}
 
+	async deleteNotes(notes: number[]): Promise<void> {
+		await this.invoke<null>('deleteNotes', { notes });
+	}
+
 	async addNote(note: AnkiNoteInput): Promise<number> {
 		return this.invoke<number>('addNote', { note });
 	}

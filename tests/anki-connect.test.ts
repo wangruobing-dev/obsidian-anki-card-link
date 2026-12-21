@@ -5,7 +5,7 @@ import { AnkiConnectService } from '../src/services/anki-connect';
 describe('AnkiConnect deck operations', () => {
 	afterEach(() => vi.unstubAllGlobals());
 
-	it('sends card IDs and the target deck through API version 6', async () => {
+	it('sends card IDs for deck changes and note IDs for deletion through API version 6', async () => {
 		vi.stubGlobal('window', { setTimeout, clearTimeout });
 		const requests: unknown[] = [];
 		const client = new AnkiConnectService({
@@ -19,9 +19,11 @@ describe('AnkiConnect deck operations', () => {
 		});
 		await expect(client.getDecks([101, 102])).resolves.toEqual({ '生活::百科知识': [101, 102] });
 		await expect(client.changeDeck([101, 102], 'Obsidian::生活::百科知识')).resolves.toBeUndefined();
+		await expect(client.deleteNotes([201, 202])).resolves.toBeUndefined();
 		expect(requests).toEqual([
 			{ action: 'getDecks', version: 6, params: { cards: [101, 102] } },
 			{ action: 'changeDeck', version: 6, params: { cards: [101, 102], deck: 'Obsidian::生活::百科知识' } },
+			{ action: 'deleteNotes', version: 6, params: { notes: [201, 202] } },
 		]);
 	});
 

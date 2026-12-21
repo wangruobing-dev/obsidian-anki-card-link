@@ -1,7 +1,19 @@
 import type { AnkiCardLinkError, Language, SearchType } from './types';
 
 const ENGLISH_STRINGS = {
+	deletion: {
+		title: 'Delete linked Anki notes?',
+		warning: 'This deletes the selected notes and all their cards from Anki. Only their links are removed from Markdown. Syncing again creates new notes.',
+		all: 'Select all',
+		empty: 'No supported cards with Anki IDs and UIDs found in this selection.',
+		confirm: (count: number) => `Delete (${count})`,
+		report: (done: number, skipped: number, remaining: number) => `Anki notes deleted: ${done}. Skipped or unconfirmed: ${skipped}. Links still to remove: ${remaining}.`,
+		check: 'Check the source file, Anki note type, UID and source path before retrying.',
+	},
 	commands: {
+		deleteCurrent: 'Delete the Anki note for the current card',
+		deleteFile: 'Select Anki notes to delete in the current file',
+		deleteFiles: 'Delete linked Anki notes…',
 		insertLink: 'Insert link',
 		openLink: 'Open link',
 		syncCurrentCard: 'Sync current card to Anki',
@@ -217,7 +229,19 @@ const ENGLISH_STRINGS = {
 } as const;
 
 const CHINESE_STRINGS = {
+	deletion: {
+		title: '确认删除关联的 Anki 笔记？',
+		warning: '选中的 Anki 笔记及其生成的全部卡片都会被删除。Obsidian 保留原文，只移除对应按钮。再次同步会创建新笔记。',
+		all: '全选',
+		empty: '所选范围内没有同时含 Anki 笔记 ID 和 UID 的有效卡片。',
+		confirm: (count: number) => `删除（${count}）`,
+		report: (done: number, skipped: number, remaining: number) => `已删除 ${done} 条 Anki 笔记，跳过或未确认 ${skipped} 条，待手动清理按钮 ${remaining} 个。`,
+		check: '请核对原文、Anki 笔记类型、UID 和来源路径后再试。',
+	},
 	commands: {
+		deleteCurrent: '删除当前卡片对应的 Anki 笔记',
+		deleteFile: '多选删除当前文件中的 Anki 笔记',
+		deleteFiles: '删除关联的 Anki 笔记…',
 		insertLink: '插入链接',
 		openLink: '打开链接',
 		syncCurrentCard: '同步当前卡片到 Anki',
