@@ -147,7 +147,18 @@ export function wrapRenderedTextWithMask(
 	mask: ReadingReviewMask,
 	labels: ReadingReviewMaskLabels,
 ): boolean {
-	const exactElement = findImageExplanationElement(root, mask.answer) ?? findExactRenderedElement(root, mask.answer);
+	// Keep whole blocks intact so table borders and list markers hide with their content.
+	if (mask.wholeSection) {
+		const shell = createMaskShell(mask, labels, 'div');
+		const content = shell.querySelector<HTMLElement>('.acl-review-mask__content');
+		if (!content) return false;
+		while (root.firstChild) content.append(root.firstChild);
+		root.append(shell);
+		return true;
+	}
+	const text = mask.answer.replace(/!\[\[[^\]]+\]\]|!\[[^\]]*\]\([^)]*\)/gu, '\uFFFC');
+	const hasEmbeds = text !== mask.answer;
+	const exactElement = hasEmbeds ? undefined : findExactRenderedElement(root, mask.answer);
 	if (exactElement !== undefined && exactElement !== root) {
 		const shell = createMaskShell(mask, labels, 'div');
 		const content = shell.querySelector<HTMLElement>('.acl-review-mask__content');
@@ -158,21 +169,9 @@ export function wrapRenderedTextWithMask(
 		content.append(exactElement);
 		return true;
 	}
-	const imagePattern = /!\[\[[^\]]+\]\]|!\[[^\]]*\]\([^)]*\)/gu;
-	const images = mask.answer.match(imagePattern);
-	const text = images === null ? mask.answer : mask.answer.replace(imagePattern, '');
-	const range = findCompactTextRange(root, markdownToRenderedText(text))
-		?? findCompactTextRange(root, markdownToRenderedText(text, true));
-	if (range === undefined) {
-		return false;
-	}
-	if (images !== null) {
-		const following = Array.from(root.querySelectorAll('img')).filter((image) =>
-			image.closest('.acl-review-mask') === null && (range.endContainer.compareDocumentPosition(image) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0);
-		const last = following[images.length - 1];
-		if (last === undefined) return false;
-		range.setEndAfter(last.closest('.internal-embed') ?? last);
-	}
+	const range = findCompactTextRange(root, markdownToRenderedText(text), hasEmbeds)
+		?? findCompactTextRange(root, markdownToRenderedText(text, true), hasEmbeds);
+	if (range === undefined) return false;
 	const shell = createMaskShell(mask, labels, 'span');
 	const content = shell.querySelector<HTMLElement>('.acl-review-mask__content');
 	if (content === null) {
@@ -181,17 +180,6 @@ export function wrapRenderedTextWithMask(
 	content.append(range.extractContents());
 	range.insertNode(shell);
 	return true;
-}
-
-function findImageExplanationElement(root: HTMLElement, markdown: string): HTMLElement | undefined {
-	const images = markdown.match(/!\[\[[^\]]+\]\]|!\[[^\]]*\]\([^)]*\)/gu);
-	if (images === null) return undefined;
-	const text = compactText(markdownToRenderedText(markdown.replace(/!\[\[[^\]]+\]\]|!\[[^\]]*\]\([^)]*\)/gu, '')));
-	return Array.from(root.querySelectorAll<HTMLElement>('p, li, div, span, img'))
-		.filter((element) => element.closest('.acl-review-mask') === null
-			&& element.querySelectorAll('img').length + (element.matches('img') ? 1 : 0) === images.length
-			&& compactText(element.textContent) === text)
-		.sort((left, right) => left.querySelectorAll('*').length - right.querySelectorAll('*').length)[0];
 }
 
 export async function createMaskElement(
@@ -228,9 +216,13 @@ function createMaskShell(
 	element.className = `acl-review-mask acl-review-mask--${mask.display}`;
 	element.dataset.aclReviewKind = mask.kind;
 	element.dataset.aclReviewMaskId = mask.id;
-	element.setAttribute('role', 'button');
-	element.tabIndex = 0;
-	element.setAttribute('aria-label', mask.kind === 'cloze' ? labels.cloze : labels.back);
+	if (mask.continuation) {
+		element.classList.add('acl-review-mask--continuation');
+	} else {
+		element.setAttribute('role', 'button');
+		element.tabIndex = 0;
+		element.setAttribute('aria-label', mask.kind === 'cloze' ? labels.cloze : labels.back);
+	}
 
 	const content = createEl(tag);
 	content.className = 'acl-review-mask__content';
@@ -248,26 +240,40 @@ function createMaskShell(
 
 export function setMaskRevealed(element: HTMLElement, revealed: boolean): void {
 	element.classList.toggle('acl-review-mask--revealed', revealed);
-	element.setAttribute('aria-pressed', String(revealed));
+	if (element.hasAttribute('role')) element.setAttribute('aria-pressed', String(revealed));
 }
 
-function findCompactTextRange(root: HTMLElement, text: string): Range | undefined {
+function findCompactTextRange(root: HTMLElement, text: string, hasEmbeds = false): Range | undefined {
 	const target = compactText(text);
 	if (target.length === 0) {
 		return undefined;
 	}
-	const characters: Array<{ node: Text; offset: number }> = [];
+	const characters: Array<{ node: Node; offset: number }> = [];
 	let compact = '';
-	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+	// A rendered embed occupies one position regardless of when its contents load.
+	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT | NodeFilter.SHOW_ELEMENT, {
+		acceptNode(node) {
+			if (isTextNode(node)) return NodeFilter.FILTER_ACCEPT;
+			if (node instanceof Element && node.matches('.acl-review-mask, .list-bullet, .collapse-indicator')) {
+				return NodeFilter.FILTER_REJECT;
+			}
+			return hasEmbeds && node instanceof Element && node.matches('.internal-embed, img')
+				? NodeFilter.FILTER_ACCEPT : NodeFilter.FILTER_SKIP;
+		},
+	});
 	let current = walker.nextNode();
 	while (current !== null) {
-		if (isTextNode(current) && current.parentElement?.closest('.acl-review-mask') === null) {
-			for (let offset = 0; offset < current.data.length; offset += 1) {
-				const character = current.data[offset];
-				if (character !== undefined && !/\s/u.test(character)) {
-					compact += character;
-					characters.push({ node: current, offset });
-				}
+		if (!isTextNode(current)) {
+			compact += '\uFFFC';
+			characters.push({ node: current, offset: 0 });
+			current = walker.nextSibling();
+			continue;
+		}
+		for (let offset = 0; offset < current.data.length; offset += 1) {
+			const character = current.data[offset];
+			if (character !== undefined && !/\s/u.test(character)) {
+				compact += character;
+				characters.push({ node: current, offset });
 			}
 		}
 		current = walker.nextNode();
@@ -279,8 +285,10 @@ function findCompactTextRange(root: HTMLElement, text: string): Range | undefine
 		return undefined;
 	}
 	const range = document.createRange();
-	range.setStart(first.node, first.offset);
-	range.setEnd(last.node, last.offset + 1);
+	if (isTextNode(first.node)) range.setStart(first.node, first.offset);
+	else range.setStartBefore(first.node);
+	if (isTextNode(last.node)) range.setEnd(last.node, last.offset + 1);
+	else range.setEndAfter(last.node);
 	return range;
 }
 
@@ -305,6 +313,9 @@ function compactText(value: string): string {
 
 function markdownToRenderedText(value: string, stripHighlightColor = false): string {
 	return value
+		.replace(/^ *>[ \t]?/gmu, '')
+		.replace(/^ *\|[-: |]+\| *$/gmu, '')
+		.replace(/^ *\|.*\| *$/gmu, row => row.replace(/\|/gu, ''))
 		.replace(/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]/gu, '$1')
 		.replace(/!\[([^\]]*)\]\([^)]*\)/gu, '$1')
 		.replace(/\[([^\]]+)\]\([^)]*\)/gu, '$1')

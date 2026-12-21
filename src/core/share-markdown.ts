@@ -84,7 +84,7 @@ function stripClozeOutsideFences(lines: string[], fencedLines: ReadonlySet<numbe
 	}
 }
 
-function stripClozeSyntax(value: string): string {
+export function stripClozeSyntax(value: string): string {
 	let output = '';
 	let index = 0;
 	while (index < value.length) {

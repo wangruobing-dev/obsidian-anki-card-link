@@ -30,7 +30,8 @@ describe('reading review model', () => {
 		expect(first).toMatchObject([{ answer: '第一段', startLine: 4, endLine: 4 }]);
 		expect(second).toMatchObject([{ answer: '#### 小标题', startLine: 6, endLine: 6 }]);
 		expect(third).toMatchObject([{ answer: '第二段', startLine: 7, endLine: 7 }]);
-		expect(new Set([...first, ...second, ...third].map((mask) => mask.id)).size).toBe(3);
+		expect(new Set([...first, ...second, ...third].map((mask) => mask.id)).size).toBe(1);
+		expect(second[0]?.continuation).toBe(true);
 		expect(model.forSection({ lineStart: 9, lineEnd: 9 })).toEqual([]);
 	});
 	it('splits choice explanations around an existing button and excludes boundaries', () => {

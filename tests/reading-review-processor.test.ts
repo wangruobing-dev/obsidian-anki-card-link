@@ -50,6 +50,23 @@ function setup() {
 }
 
 describe('reading review section processing', () => {
+	it('uses one reveal action for the whole explanation including late sections', async () => {
+		const { render, root, registry } = setup();
+		const source = '题目【A】\n- 甲\n- 乙\n【解析】重点\n\n4. 对比选项\n\n> 结论\n---';
+		await render(source, '【解析】重点', 3);
+		await render(source, '对比选项', 5);
+		const controller = registry.get(root);
+		expect(controller?.revealNext('back')).toBe(true);
+		await render(source, '结论', 7);
+		expect(root.querySelectorAll('[role=button]')).toHaveLength(1);
+		expect(root.querySelectorAll('.acl-review-mask--revealed')).toHaveLength(3);
+		expect(controller?.revealNext('back')).toBe(false);
+		controller?.toggleMask(root.querySelector<HTMLElement>('.acl-review-mask')?.dataset.aclReviewMaskId ?? '');
+		expect(root.querySelectorAll('.acl-review-mask--revealed')).toHaveLength(0);
+		expect(controller?.toggleAll('back')).toBe(true);
+		expect(root.querySelectorAll('.acl-review-mask--revealed')).toHaveLength(3);
+	});
+
 	it('prepares a large note once, consumes masks once and never reuses a revealed node', async () => {
 		const { file, host, setSource, render, root, registry } = setup();
 		const source = '{{c1::甲}} {{c1::乙}}';

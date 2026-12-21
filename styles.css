@@ -230,6 +230,12 @@
 	margin-block: var(--size-2-2);
 }
 
+@media screen {
+	.acl-review-mask--continuation:not(.acl-review-mask--revealed) {
+		display: none;
+	}
+}
+
 .acl-review-mask__content {
 	display: none;
 }

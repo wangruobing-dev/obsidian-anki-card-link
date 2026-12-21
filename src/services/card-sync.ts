@@ -1,3 +1,4 @@
+import { stripClozeSyntax } from '../core/share-markdown';
 import { toAnkiHtml, type InternalLinkResolver } from '../core/anki-content';
 import { buildOpenObsidianUri } from '../core/open-source-uri';
 import { buildFolderDeckName } from '../core/deck-name';
@@ -279,7 +280,10 @@ export class CardSyncService {
 
 	private buildFields(input: CardSyncInput): Record<string, string> {
 		const resolve = input.resolveInternalLink;
-		const embeds = input.embedMarkdown;
+		// Anki rejects cloze deletions on Multiple Choice notes.
+		const embeds = input.card.type === 'choice' && input.embedMarkdown
+			? new Map(Array.from(input.embedMarkdown, ([key, value]) => [key, stripClozeSyntax(value)] as const))
+			: input.embedMarkdown;
 		const uri = buildOpenObsidianUri({
 			vaultName: input.vaultName,
 			filePath: input.filePath,

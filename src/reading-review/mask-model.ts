@@ -16,6 +16,8 @@ export interface ReadingReviewMask {
 	endColumn: number;
 	answer: string;
 	matchText: string;
+	continuation?: boolean;
+	wholeSection?: boolean;
 	hint?: string;
 	renderAsCode?: boolean;
 }
@@ -115,7 +117,9 @@ function clipMasks(
 		const answer = lines.slice(startLine, endLine + 1).join('\n');
 		return [{
 			...mask,
-			id: `${mask.id}-section-${startLine}-${endLine}`,
+			continuation: startLine > mask.startLine,
+			wholeSection: lines.slice(section.lineStart, startLine).every(line => !line.trim())
+				&& lines.slice(endLine + 1, section.lineEnd + 1).every(line => !line.trim()),
 			startLine,
 			endLine,
 			startColumn: 0,

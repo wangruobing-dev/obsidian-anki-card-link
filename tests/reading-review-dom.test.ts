@@ -9,6 +9,24 @@ const labels = { cloze: 'cloze', back: 'back' };
 const mask: ReadingReviewMask = { id: 'test', kind: 'back', display: 'block', cardType: 'choice', startLine: 0, endLine: 1, startColumn: 0, endColumn: 0, answer: '【解析】\n![[image.png]]', matchText: '' };
 
 describe('rendered explanation masks', () => {
+	it('masks inline and trailing block embeds without consuming the option', () => {
+		const root = document.createElement('div');
+		root.innerHTML = '<li>选项<br>【解析】<span class="internal-embed"><blockquote>提示<img></blockquote></span><mark>结论</mark><span class="internal-embed"></span></li>';
+		const answer = '【解析】![[笔记#^a]]==🔵结论==\n![[笔记#^b]]';
+		expect(wrapRenderedTextWithMask(root, { ...mask, answer }, labels)).toBe(true);
+		expect(root.querySelectorAll('.acl-review-mask .internal-embed')).toHaveLength(2);
+		expect(root.querySelector('.acl-review-mask')?.textContent).toBe('【解析】提示结论');
+	});
+	it.each([
+		['> 提示', '<blockquote>提示</blockquote>'],
+		['| A | B |\n| --- | --- |\n| C | D |', '<table><tr><th>A</th><th>B</th></tr><tr><td>C</td><td>D</td></tr></table>'],
+		['![[笔记#^a]]', '<span class="internal-embed">引用</span>'],
+	])('covers a separate explanation section %s', (answer, html) => {
+		const root = document.createElement('div');
+		root.append(...Array.from(new DOMParser().parseFromString(html, 'text/html').body.childNodes));
+		expect(wrapRenderedTextWithMask(root, { ...mask, answer }, labels)).toBe(true);
+		expect(root.querySelector('.acl-review-mask')?.textContent).toBe(root.textContent);
+	});
 	it.each(['🔴', '🟥', '🟠', '🟧', '🟡', '🟨', '🟢', '🟩', '🔵', '🟦', '🟣', '🟪'])('hides explanations with the %s highlight marker', (color) => {
 		const root = document.createElement('div');
 		root.innerHTML = '<ul><li>option\n【解析】\n<mark>重点</mark> 🔴普通文字</li></ul>';

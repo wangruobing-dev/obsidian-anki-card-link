@@ -18,6 +18,7 @@ export interface ReadingReviewControllerOptions {
 
 export class ReadingReviewController extends Component {
 	private readonly rendered = new Map<string, WeakRef<HTMLElement>>();
+	private readonly revealedBacks = new Set<string>();
 	private options: ReadingReviewControllerOptions;
 	private pointerStart?: { id: number; x: number; y: number; target: Element | null };
 
@@ -50,6 +51,7 @@ export class ReadingReviewController extends Component {
 		this.options = options;
 		if (!changed) return;
 		this.rendered.clear();
+		this.revealedBacks.clear();
 		this.rootEl.querySelectorAll('[data-acl-review-processed]').forEach((element) => {
 			delete (element as HTMLElement).dataset.aclReviewProcessed;
 		});
@@ -58,6 +60,7 @@ export class ReadingReviewController extends Component {
 	async processElement(el: HTMLElement, masks: readonly ReadingReviewMask[]): Promise<void> {
 		if (el.dataset.aclReviewProcessed === 'true') return;
 		const pending = masks.filter((mask) => {
+			if (mask.cardType === 'choice' && mask.kind === 'back') return true;
 			const existing = this.rendered.get(mask.id)?.deref();
 			return !existing || !this.rootEl.contains(existing);
 		});
@@ -91,7 +94,10 @@ export class ReadingReviewController extends Component {
 		if (handled < pending.length) {
 			for (const element of Array.from(el.querySelectorAll<HTMLElement>('[data-acl-review-mask-id]'))) {
 				const id = element.dataset.aclReviewMaskId;
-				if (id) this.rendered.set(id, new WeakRef(element));
+				if (!id) continue;
+				if (element.dataset.aclReviewKind === 'back') {
+					if (this.revealedBacks.has(id)) setMaskRevealed(element, true);
+				} else this.rendered.set(id, new WeakRef(element));
 			}
 		}
 		el.dataset.aclReviewProcessed = 'true';
@@ -99,7 +105,7 @@ export class ReadingReviewController extends Component {
 
 	revealNext(kind: ReadingReviewMaskKind): boolean {
 		const next = this.getScopeEl().querySelector<HTMLElement>(
-			`.acl-review-mask[data-acl-review-kind="${kind}"]:not(.acl-review-mask--revealed)`,
+			`.acl-review-mask[data-acl-review-kind="${kind}"]:not(.acl-review-mask--continuation):not(.acl-review-mask--revealed)`,
 		);
 		if (next === null) {
 			return false;
@@ -115,9 +121,18 @@ export class ReadingReviewController extends Component {
 		}
 		const reveal = masks.some((element) => !element.classList.contains('acl-review-mask--revealed'));
 		for (const element of masks) {
-			setMaskRevealed(element, reveal);
+			this.setRevealed(element, reveal);
 		}
 		return true;
+	}
+
+	private setRevealed(element: HTMLElement, reveal: boolean): void {
+		const id = element.dataset.aclReviewMaskId;
+		if (id && element.dataset.aclReviewKind === 'back') {
+			if (reveal) this.revealedBacks.add(id);
+			else this.revealedBacks.delete(id);
+		}
+		setMaskRevealed(element, reveal);
 	}
 
 	private masksById(id: string): HTMLElement[] {
@@ -129,13 +144,13 @@ export class ReadingReviewController extends Component {
 	}
 
 	revealMask(maskId: string): void {
-		for (const element of this.masksById(maskId)) setMaskRevealed(element, true);
+		for (const element of this.masksById(maskId)) this.setRevealed(element, true);
 	}
 
 	toggleMask(maskId: string): void {
 		const masks = this.masksById(maskId);
 		const reveal = masks.some((element) => !element.classList.contains('acl-review-mask--revealed'));
-		for (const element of masks) setMaskRevealed(element, reveal);
+		for (const element of masks) this.setRevealed(element, reveal);
 	}
 
 	private getMasks(kind: ReadingReviewMaskKind): HTMLElement[] {

@@ -576,6 +576,15 @@ describe('card synchronization', () => {
 		expect(client.movedCards).toHaveLength(0);
 	});
 
+	it('expands inline and trailing block references on the choice back', async () => {
+		const client = new FakeAnkiClient();
+		const card = parseCardBlock('题目【A】\n- 一\n- 二\n【解析】前![[笔记#^a]]后\n![[笔记#^b]]');
+		if (card?.type !== 'choice') throw new Error('Choice card was not parsed.');
+		const embedMarkdown = new Map([['笔记#^a', '{{c3::提示::线索}}'], ['笔记#^b', '结论']]);
+		await service(client).sync({ ...basicInput(), card, embedMarkdown });
+		expect(client.createdNotes[0]?.fields.Back).toContain('【解析】前提示后<br>结论');
+	});
+
 	it('syncs a standard Markdown image in a choice back as Anki HTML', async () => {
 		const client = new FakeAnkiClient();
 		const card = parseCardBlock('### Question 【B】\n- A\n- B\n![](<image.png>)');
