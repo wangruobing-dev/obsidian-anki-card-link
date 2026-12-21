@@ -1,7 +1,7 @@
 import { requestUrl, type RequestUrlResponse } from 'obsidian';
 import { validateAnkiConnectUrl } from '../settings';
 import { AnkiCardLinkError } from '../types';
-import { buildAnkiConnectRequestBody } from './anki-connect-request';
+import { buildAnkiConnectRequestBody, type AnkiConnectRequestBody } from './anki-connect-request';
 
 interface AnkiConnectResponse<T> {
 	result: T | null;
@@ -98,6 +98,24 @@ export class AnkiConnectService {
 		return this.invoke<number>('addNote', { note });
 	}
 
+	async multi(actions: AnkiConnectRequestBody[]): Promise<PromiseSettledResult<unknown>[]> {
+		const results = await this.invoke<unknown>('multi', { actions });
+		if (!Array.isArray(results) || results.length !== actions.length) {
+			throw new AnkiCardLinkError('ANKICONNECT_ERROR', 'Incomplete AnkiConnect multi response.');
+		}
+		return results.map((value: unknown) => {
+			try {
+				const { result, error } = parseResponse<unknown>(value);
+				if (error !== null) {
+					throw new AnkiCardLinkError('ANKICONNECT_ERROR', `AnkiConnect returned an error: ${error}`);
+				}
+				return { status: 'fulfilled', value: result };
+			} catch (reason) {
+				return { status: 'rejected', reason };
+			}
+		});
+	}
+
 	async updateNoteFields(noteId: number, fields: Record<string, string>): Promise<void> {
 		await this.invoke<unknown>('updateNote', { note: { id: noteId, fields } });
 	}
@@ -122,7 +140,7 @@ export class AnkiConnectService {
 					body: JSON.stringify(requestBody),
 					throw: false,
 				}),
-				this.timeoutMs,
+				action === 'multi' ? (this.options.timeoutMs ?? 30_000) : this.timeoutMs,
 			);
 
 			if (response.status < 200 || response.status >= 300) {

@@ -222,6 +222,8 @@ macOS 对应使用 Command / Option，例如区域命令推荐 Command + Option 
 - **Anki Card Link：同步当前卡片到 Anki**
 - **Anki Card Link：同步当前文件中的全部卡片到 Anki**
 
+整篇同步时，每种笔记类型只检查一次，Anki 查询和写入会分批进行。已有笔记仍逐条核对 noteId、笔记类型和 UID，只有成功新建或更新的卡片才会写回按钮。
+
 首次同步时，插件先在内存生成 UID，再创建 Anki 笔记；只有 Anki 成功返回 noteId 后才写回一个按钮。Anki 创建失败时不会修改 Markdown。如果 Anki 已成功但 Markdown 写回失败，插件会报告 noteId 与 UID，不会自动删除 Anki 笔记。
 
 Basic 和 Choice 正面直接显示题目，不再自动添加文件名大标题；`Title/标题` 字段仍保存去掉 `.md` 的 Vault 内相对路径，例如 `test/多选题`。正文中手写的标题正常保留，Cloze 内容仍会在最前面添加文件名一级标题。已有 Basic 或 Choice 卡片再次同步后会移除旧的自动标题，保留原 noteId、卡片 ID 和复习记录；此调整不会改写 Markdown 源笔记。

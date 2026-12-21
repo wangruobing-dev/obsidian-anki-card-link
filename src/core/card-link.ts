@@ -70,8 +70,36 @@ export function ensureCardLink(
 	identity: { uid: string; noteId: number },
 	label: string,
 ): string {
+	return ensureCardLinks(markdown, [{ card, ...identity }], label);
+}
+
+interface CardLinkUpdate {
+	card: ParsedCard;
+	uid: string;
+	noteId: number;
+}
+
+/** Apply successful cards in source order using the original line offsets. */
+export function ensureCardLinks(markdown: string, updates: CardLinkUpdate[], label: string): string {
+	if (updates.length === 0) return markdown;
 	const lines = markdown.split(/\r?\n/u);
 	const lineEnding = markdown.includes('\r\n') ? '\r\n' : '\n';
+	const output: string[] = [];
+	let cursor = 0;
+	for (const update of updates) {
+		const { card } = update;
+		if (card.startLine < cursor) {
+			throw new AnkiCardLinkError('CARD_LINK_WRITE_FAILED', 'Overlapping card ranges.');
+		}
+		while (cursor < card.startLine) output.push(lines[cursor++] ?? '');
+		for (const line of cardReplacement(lines, update, label)) output.push(line);
+		cursor = card.endLine + 1;
+	}
+	return output.concat(lines.slice(cursor)).join(lineEnding);
+}
+
+function cardReplacement(lines: string[], identity: CardLinkUpdate, label: string): string[] {
+	const { card } = identity;
 	let contentLines = card.type === 'cloze' && card.explicitRegion
 		? lines.slice(card.startLine, (card.clozeRegionEndLine ?? card.contentEndLine) + 1)
 		: card.type === 'cloze'
@@ -98,8 +126,7 @@ export function ensureCardLink(
 	if (card.type === 'cloze' && card.clozeRegionStyle === 'single' && isClozeRegionMarkerLine(lines[card.endLine + 1] ?? '')) {
 		replacement.push('');
 	}
-	lines.splice(card.startLine, card.endLine - card.startLine + 1, ...replacement);
-	return lines.join(lineEnding);
+	return replacement;
 }
 
 /** @deprecated 使用 ensureCardLink。 */

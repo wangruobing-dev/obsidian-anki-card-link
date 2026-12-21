@@ -154,6 +154,8 @@ This is a visual review aid, not encryption. Answers remain visible in editing m
 
 ## Synchronization
 
+File sync checks each note type once and batches Anki reads and writes. Each linked note still requires a matching note ID, note type and UID. Only successful creations and updates get their links written back.
+
 Use **Sync current card to Anki** or **Sync all cards in current file to Anki**. On first sync, the plugin generates a UID in memory, creates the Anki note, then writes exactly one v2 button after Anki returns a noteId. An Anki failure leaves Markdown unchanged. A Markdown write failure reports the noteId and UID and does not delete the Anki note.
 
 Basic and Choice fronts display the question without an automatically added filename heading. Their title fields still store the Vault-relative file path without `.md`, such as `test/Calculation`. Headings written in the source content are preserved, and Cloze content still receives the filename H1. Resyncing an existing Basic or Choice card removes the old automatic heading while retaining its note/card IDs and review history. The Markdown source note is not rewritten to make this change.

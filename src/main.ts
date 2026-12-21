@@ -1,6 +1,6 @@
 import { Component, MarkdownRenderer, MarkdownView, Notice, Platform, Plugin, TFile, editorInfoField, getAllTags, type Editor, type MarkdownFileInfo } from 'obsidian';
 import { generateCardUid } from './core/card-identity';
-import { ensureCardLink } from './core/card-link';
+import { ensureCardLink, ensureCardLinks } from './core/card-link';
 import {
 	findCardAtLine,
 	getCardTitle,
@@ -37,6 +37,7 @@ import { AnkiConnectService } from './services/anki-connect';
 import { collectDeleteTargets, deleteLinkedNotes, type DeleteSource, type DeleteTarget } from './services/card-delete';
 import { DeleteNotesModal } from './ui/delete-notes-modal';
 import { CardLocationIndex } from './services/card-location-index';
+import { createFileSyncClient, fileSyncGroups } from './services/file-sync-client';
 import { CardSyncService, type CardSyncResult } from './services/card-sync';
 import { createInternalLinkResolver } from './services/internal-link-resolver';
 import { AppObsidianSourceHost } from './services/obsidian-source-host';
@@ -569,29 +570,39 @@ export default class AnkiCardLinkPlugin extends Plugin {
 				reason: this.getSynchronizationErrorMessage(candidate.error),
 			}));
 			const synchronized: Array<{ card: ParsedCard; uid: string; result: Exclude<CardSyncResult, { status: 'skipped' }> }> = [];
-			for (const card of cards) {
-				try {
+			const anki = this.createAnkiConnect();
+			const service = new CardSyncService(createFileSyncClient(anki), this.settings);
+			for (const group of fileSyncGroups(cards)) {
+				const outcomes = await Promise.allSettled(group.map(async (card) => {
 					const uid = card.uid ?? generateCardUid();
-					const result = await this.syncCard(card, uid, file.path);
+					const result = await this.syncCard(card, uid, file.path, anki, service);
+					return { uid, result };
+				}));
+				for (const [index, outcome] of outcomes.entries()) {
+					const card = group[index];
+					if (!card) continue;
+					if (outcome.status === 'rejected') {
+						entries.push({ status: 'failed', card: describeCard(card), reason: this.getSynchronizationErrorMessage(outcome.reason) });
+						continue;
+					}
+					const { uid, result } = outcome.value;
 					if (result.status === 'skipped') {
 						entries.push({ status: 'skipped', card: describeCard(card), reason: result.reason });
 					} else {
 						entries.push({ status: result.status, card: describeCard(card), noteId: result.noteId });
 						synchronized.push({ card, uid, result });
 					}
-				} catch (error) {
-					entries.push({ status: 'failed', card: describeCard(card), reason: this.getSynchronizationErrorMessage(error) });
 				}
 			}
 			try {
-				let updated = original;
-				for (const item of [...synchronized].reverse()) {
-					updated = ensureCardLink(updated, item.card, { uid: item.uid, noteId: item.result.noteId }, this.settings.defaultLinkText);
-				}
+				let updated = ensureCardLinks(original, synchronized.map(({ card, uid, result }) => ({
+					card, uid, noteId: result.noteId,
+				})), this.settings.defaultLinkText);
 				if (synchronized.length > 0) {
 					updated = ensureObsidianTag(updated, 'anki-card-link');
 				}
 				if (updated !== original) {
+					if (editor.getValue() !== original) throw new Error('Source changed during synchronization.');
 					editor.setValue(updated);
 				}
 			} catch (error) {
@@ -621,11 +632,13 @@ export default class AnkiCardLinkPlugin extends Plugin {
 		return error instanceof Error ? error.message : String(error);
 	}
 
-	private async syncCard(card: ParsedCard, uid: string, filePath: string): Promise<CardSyncResult> {
-		const anki = this.createAnkiConnect();
+	private async syncCard(
+		card: ParsedCard, uid: string, filePath: string,
+		anki = this.createAnkiConnect(), service = new CardSyncService(anki, this.settings),
+	): Promise<CardSyncResult> {
 		const { imageMedia, embedMarkdown } = await this.uploadCardImages(card, filePath, anki);
 		const vaultName = this.app.vault.getName();
-		return new CardSyncService(anki, this.settings).sync({
+		return service.sync({
 			card,
 			uid,
 			noteIdHint: card.noteId,
