@@ -25,6 +25,15 @@ function fixture(text = markdown) {
 }
 
 describe('linked note deletion', () => {
+	it('lists choice and cloze buttons separately even after removing the blanks', () => {
+		const choice = buildCardLink(42, uid, 'Anki-选择题');
+		const cloze = buildCardLink(43, 'acl-abcdefgh', 'Anki-填空题');
+		for (const answer of ['{{c1::连接}}', '连接']) {
+			const { targets } = fixture(['【例1】题目【B】。', '- 联接', '- 联结', '【解析】', answer, '', choice, cloze].join('\n'));
+			expect(targets.map(t => [t.card.type, t.noteId, t.line])).toEqual([['choice', 42, 6], ['cloze', 43, 7]]);
+		}
+	});
+
 	it('limits the cursor command to one card and ignores unsynced cards', () => {
 		const { source, targets } = fixture(markdown + '\nOther\n?\nAnswer\n\n' + buildCardLink(43, 'acl-abcdefgh', 'Anki'));
 		expect(targets.map((item) => item.noteId)).toEqual([42, 43]);

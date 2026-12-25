@@ -93,7 +93,12 @@ export function createEditorReviewExtension(getSyntax: () => CardSyntax, render:
 		const id = element?.dataset.aclEditorMask;
 		if (id === undefined) return false;
 		event.preventDefault();
-		view.dispatch({ effects: toggleEditorReviewMask.of(id) });
+		const nested = target.closest<HTMLElement>('[data-acl-review-kind="cloze"]');
+		if (nested && element?.contains(nested)) {
+			nested.setAttribute('aria-pressed', String(nested.classList.toggle('acl-review-mask--revealed')));
+		} else {
+			view.dispatch({ effects: toggleEditorReviewMask.of(id) });
+		}
 		return true;
 	};
 	return [state, decorations, EditorView.domEventHandlers({ click: activate, keydown: activate })];

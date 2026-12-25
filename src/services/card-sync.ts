@@ -40,7 +40,7 @@ export interface SyncConfigurationResult {
 
 export type CardSyncStatus = 'created' | 'updated' | 'skipped';
 
-export type CardSyncSkipReason = 'NOTE_NOT_FOUND' | 'MODEL_MISMATCH' | 'URI_UID_MISMATCH' | 'NO_CHANGES';
+export type CardSyncSkipReason = 'NOTE_NOT_FOUND' | 'MODEL_MISMATCH' | 'URI_UID_MISMATCH' | 'NO_CHANGES' | 'NO_CLOZES';
 
 export interface CompletedCardSyncResult {
 	status: 'created' | 'updated';

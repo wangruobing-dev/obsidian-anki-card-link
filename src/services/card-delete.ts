@@ -23,7 +23,17 @@ export interface DeleteTarget {
 export function collectDeleteTargets(source: DeleteSource, settings: AnkiCardLinkSettings, cursor?: number): DeleteTarget[] {
 	const lines = source.text.split(/\r?\n/u);
 	const targets: DeleteTarget[] = [];
-	for (const card of parseCards(source.text, buildCardSyntax(settings))) {
+	const cards = parseCards(source.text, buildCardSyntax(settings));
+	for (const card of cards.flatMap((item): ParsedCard[] => {
+		if (item.type !== 'choice' || !item.clozeLink) return [item];
+		const { noteId, uid, line } = item.clozeLink;
+		return [item, {
+			type: 'cloze', content: item.mixedContent ?? item.back, explicitRegion: false,
+			startLine: item.startLine, contentStartLine: item.startLine,
+			contentEndLine: item.contentEndLine, endLine: item.endLine,
+			noteId, uid, linkLine: line,
+		}];
+	})) {
 		if (cursor !== undefined && (cursor < card.startLine || cursor > card.endLine)) continue;
 		const { noteId, uid, linkLine } = card;
 		if (!uid || !noteId || noteId < 1 || !Number.isSafeInteger(noteId) || linkLine === undefined) continue;

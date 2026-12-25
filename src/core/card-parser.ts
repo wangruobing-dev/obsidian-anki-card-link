@@ -48,6 +48,8 @@ export interface ParsedClozeCard extends ParsedCardBase {
 
 export interface ParsedChoiceCard extends ParsedCardBase {
 	type: 'choice';
+	clozeLink?: ParsedCardLink;
+	mixedContent?: string;
 	front: string;
 	back: string;
 	options: string[];
@@ -130,7 +132,21 @@ function parseCardCandidatesInternal(
 	const lines = markdown.split(/\r?\n/u);
 	const clozeScan = parseClozeRegions(markdown);
 	const bodyStartLine = getMarkdownBodyRange(lines)?.startLine ?? lines.length;
-	if (!clozeScan.explicitMode && allowImplicitWholeNoteCloze) {
+	const fencedLines = getFencedLines(lines);
+	const excluded = new Uint8Array(lines.length);
+	// Explicit paired regions always win. Separator-delimited regions may contain a choice.
+	const singles = new Set(clozeScan.regions.filter((region) => region.style === 'single').map((region) => region.startLine));
+	for (const range of clozeScan.protectedRanges) {
+		if (!singles.has(range.startLine)) excluded.fill(1, range.startLine, range.endLine + 1);
+	}
+	const choices = findChoiceCandidates(lines, fencedLines, excluded, bodyStartLine);
+	const mixed = choices.filter(({ card }) => card?.type === 'choice' && (card.mixedContent !== undefined || card.clozeLink !== undefined));
+	const regions = clozeScan.regions.filter((region) => region.style !== 'single'
+		|| !mixed.some((choice) => choice.startLine >= region.startLine && choice.startLine <= region.endLine
+			&& lines.slice(region.startLine, choice.startLine).every((line) => !line.trim() || ANY_HEADING.test(line))));
+	for (const range of regions) excluded.fill(1, range.startLine, range.endLine + 1);
+	const choiceCandidates = choices.filter((choice) => !excluded[choice.startLine]);
+	if (!mixed.length && !clozeScan.explicitMode && allowImplicitWholeNoteCloze) {
 		const implicitCloze = parseImplicitCloze(lines);
 		if (implicitCloze !== undefined) {
 			const candidates = [implicitCloze];
@@ -141,16 +157,11 @@ function parseCardCandidatesInternal(
 		}
 	}
 
-	const protectedRanges = clozeScan.explicitMode ? clozeScan.protectedRanges : [];
-	const fencedLines = getFencedLines(lines);
-	const excluded = new Uint8Array(lines.length);
-	for (const range of protectedRanges) excluded.fill(1, range.startLine, range.endLine + 1);
-	const choiceCandidates = findChoiceCandidates(lines, fencedLines, excluded, bodyStartLine);
 	for (const range of choiceCandidates) excluded.fill(1, range.startLine, range.endLine + 1);
 	const blocks = findLineBlocks(lines, bodyStartLine);
 	const candidates: CardParseCandidate[] = clozeScan.explicitMode
 		? [
-			...clozeScan.regions.map((region) => parseExplicitCloze(lines, region, fencedLines)),
+			...regions.map((region) => parseExplicitCloze(lines, region, fencedLines)),
 			...clozeScan.issues.map((issue) => buildClozeIssueCandidate(issue)),
 			...choiceCandidates,
 		]
@@ -224,7 +235,7 @@ export function findCardAtLine(markdown: string, line: number, syntax: CardSynta
 
 export function findCardsByUid(markdown: string, uid: string, syntax: CardSyntax = DEFAULT_CARD_SYNTAX): ParsedCard[] {
 	return parseCardCandidatesInternal(markdown, false, syntax, true, true).flatMap((candidate) =>
-		candidate.card?.uid === uid ? [candidate.card] : [],
+		candidate.card && cardUids(candidate.card).includes(uid) ? [candidate.card] : [],
 	);
 }
 
@@ -588,6 +599,7 @@ function parseChoiceCandidate(
 	let contentEndLine = lastOptionLine;
 	let endLine = lastOptionLine;
 	let link: ParsedCardLink | undefined;
+	let clozeLink: ParsedCardLink | undefined;
 	let conflictingLinks = false;
 	let backStartLine: number | undefined;
 	const backLines: string[] = [];
@@ -601,10 +613,13 @@ function parseChoiceCandidate(
 		}
 		const currentLink = fenced ? undefined : parseCardLinkLine(line, cursor);
 		if (currentLink !== undefined) {
-			if (link !== undefined && (link.uid !== currentLink.uid || link.noteId !== currentLink.noteId)) {
-				conflictingLinks = true;
+			if (currentLink.label === 'Anki-填空题') {
+				if (clozeLink) conflictingLinks = true;
+				clozeLink = currentLink;
+			} else {
+				if (link && (link.uid !== currentLink.uid || link.noteId !== currentLink.noteId)) conflictingLinks = true;
+				link ??= currentLink;
 			}
-			link ??= currentLink;
 			endLine = cursor;
 		} else {
 			backLines.push(line);
@@ -618,7 +633,7 @@ function parseChoiceCandidate(
 	}
 
 	try {
-		if (conflictingLinks) {
+		if (conflictingLinks || (clozeLink && link && (clozeLink.noteId === link.noteId || (link.uid && link.uid === clozeLink.uid)))) {
 			throw new AnkiCardLinkError('INVALID_CARD', 'Multiple-choice card contains conflicting Anki links. Separate cards with a level-three heading or standalone ---.');
 		}
 		if (emptyOption) {
@@ -638,7 +653,12 @@ function parseChoiceCandidate(
 		const question = (heading[1] ?? '').trim();
 		const trailingText = heading[3] ?? '';
 		const back = backLines.join('\n').trim();
+		const mixedContent = hasValidCloze(backLines.map((line, index) => fencedLines.has(lastOptionLine + 1 + index) ? '{}' : line).join('\n'))
+			? [...lines.slice(startLine, lastOptionLine + 1), back].join('\n')
+			: undefined;
 		const card: ParsedChoiceCard = {
+			mixedContent,
+			clozeLink,
 			type: 'choice',
 			startLine,
 			endLine,
@@ -867,16 +887,19 @@ function validateBasicFields(front: string, back: string): void {
 	}
 }
 
+function cardUids(card?: ParsedCard): string[] {
+	return [card?.uid, card?.type === 'choice' ? card.clozeLink?.uid : undefined].filter((uid): uid is string => !!uid);
+}
+
 function markDuplicateUids(candidates: CardParseCandidate[]): void {
 	const counts = new Map<string, number>();
 	for (const candidate of candidates) {
-		const uid = candidate.card?.uid;
-		if (uid !== undefined) {
+		for (const uid of cardUids(candidate.card)) {
 			counts.set(uid, (counts.get(uid) ?? 0) + 1);
 		}
 	}
 	for (const candidate of candidates) {
-		const uid = candidate.card?.uid;
+		const uid = cardUids(candidate.card).find((id) => (counts.get(id) ?? 0) > 1);
 		if (uid !== undefined && (counts.get(uid) ?? 0) > 1) {
 			candidate.card = undefined;
 			candidate.error = new AnkiCardLinkError('DUPLICATE_CARD_UID', `More than one card in this file uses UID ${uid}.`);

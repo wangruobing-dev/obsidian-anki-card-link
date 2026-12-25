@@ -103,6 +103,12 @@ When synchronizing, Markdown headings level 1–6 become `<h1>`–`<h6>`. Unorde
 
 Paired `==highlight==` markers on the same line become cool-gray highlights with dark text in Anki's editor and review view. A color marker immediately after the opening `==`, such as `==🔴red highlight==`, selects the corresponding red, orange, yellow, green, blue, or purple background. Obsidian's circle and square color markers are supported and omitted from the displayed text. Highlights can be combined with bold text and Cloze. Unpaired or escaped markers, code, math, and link destinations are not highlighted. Resync an existing note to apply the formatting in place. The source Markdown stays unchanged.
 
+#### Clozes in choice explanations
+
+Write deletions directly in the explanation, for example `Use {{c1::concrete}} nouns.` In reading and editor review, reveal the explanation first, then reveal individual blanks. Separate questions with a standalone `---`. A section heading may precede the question. Paired Cloze regions keep their original meaning.
+
+Both single-card and file sync update two notes. The choice back shows the solved explanation with images. The Cloze note keeps the question, options, explanation, images and original numbering. Deletions with the same number share an Anki card. An existing link is reused according to its note type. Keep the two button labels `[Anki-选择题]` and `[Anki-填空题]` intact. Removing every deletion updates only the choice and shows a warning. The Cloze note remains available for review and resumes syncing when deletions return.
+
 Multiple-choice cards use a question on its own line followed by 2–7 consecutive one-line list items. Leave a blank line before the question (except at the start of the document body):
 
 ```markdown

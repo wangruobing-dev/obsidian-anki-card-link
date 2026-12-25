@@ -290,15 +290,15 @@
 	content: none;
 }
 
-.acl-review-mask--inline.acl-review-mask--revealed .acl-review-mask__content {
+.acl-review-mask--inline.acl-review-mask--revealed > .acl-review-mask__content {
 	display: inline;
 }
 
-.acl-review-mask--block.acl-review-mask--revealed .acl-review-mask__content {
+.acl-review-mask--block.acl-review-mask--revealed > .acl-review-mask__content {
 	display: block;
 }
 
-.acl-review-mask--revealed .acl-review-mask__hint {
+.acl-review-mask--revealed > .acl-review-mask__hint {
 	display: none;
 }
 
@@ -353,4 +353,8 @@
 	a[href^="obsidian://anki-card-link?"] {
 		display: none !important;
 	}
+}
+
+.acl-review-mask > .acl-review-mask__content[hidden] {
+	display: none;
 }

@@ -69,11 +69,14 @@ export function ensureCardLink(
 	card: ParsedCard,
 	identity: { uid: string; noteId: number },
 	label: string,
+	additionalLinks: string[] = [],
 ): string {
-	return ensureCardLinks(markdown, [{ card, ...identity }], label);
+	return ensureCardLinks(markdown, [{ card, ...identity, additionalLinks }], label);
 }
 
 interface CardLinkUpdate {
+	additionalLinks?: string[];
+	label?: string;
 	card: ParsedCard;
 	uid: string;
 	noteId: number;
@@ -122,7 +125,7 @@ function cardReplacement(lines: string[], identity: CardLinkUpdate, label: strin
 	if (card.type !== 'cloze' && hasUnclosedCodeFence(contentLines, 0, contentLines.length)) {
 		contentLines.push('```');
 	}
-	const replacement = [...contentLines, '', buildCardLink(identity.noteId, identity.uid, label)];
+	const replacement = [...contentLines, '', buildCardLink(identity.noteId, identity.uid, identity.label ?? label), ...(identity.additionalLinks ?? [])];
 	if (card.type === 'cloze' && card.clozeRegionStyle === 'single' && isClozeRegionMarkerLine(lines[card.endLine + 1] ?? '')) {
 		replacement.push('');
 	}

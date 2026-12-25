@@ -1,6 +1,8 @@
+import { maskNestedClozes } from './reading-review/nested-cloze';
 import { Component, MarkdownRenderer, MarkdownView, Notice, Platform, Plugin, TFile, editorInfoField, getAllTags, type Editor, type MarkdownFileInfo } from 'obsidian';
 import { generateCardUid } from './core/card-identity';
-import { ensureCardLink, ensureCardLinks } from './core/card-link';
+import { choiceTargets, type SyncTarget } from './services/mixed-choice';
+import { buildCardLink, ensureCardLinks, parseCardLinkLine } from './core/card-link';
 import {
 	findCardAtLine,
 	getCardTitle,
@@ -181,7 +183,11 @@ export default class AnkiCardLinkPlugin extends Plugin {
 				const path = view.state.field(editorInfoField, false)?.file?.path ?? '';
 				const component = new Component();
 				component.load();
-				void MarkdownRenderer.render(this.app, mask.answer, element, path, component).catch((error: unknown) => this.handleError(error));
+				if (mask.mixedGroup) element.hidden = true;
+				void MarkdownRenderer.render(this.app, mask.answer, element, path, component).then(() => {
+					maskNestedClozes(element, mask, getStrings(this.settings.language).labels.revealReadingCloze);
+					element.hidden = false;
+				}).catch((error: unknown) => this.handleError(error));
 				return () => component.unload();
 			},
 		));
@@ -528,22 +534,7 @@ export default class AnkiCardLinkPlugin extends Plugin {
 				const invalid = parseCardCandidates(source, syntax).find((candidate) => candidate.error !== undefined && cursor.line >= candidate.startLine && cursor.line <= candidate.endLine);
 				throw invalid?.error ?? new AnkiCardLinkError('CURRENT_CARD_NOT_FOUND', 'The cursor is not inside a supported card.');
 			}
-			const uid = card.uid ?? generateCardUid();
-			const result = await this.syncCard(card, uid, file.path);
-			if (result.status === 'skipped') {
-				this.showSynchronizationReport([{ status: 'skipped', card: describeCard(card), reason: result.reason }]);
-				return;
-			}
-			try {
-				const withLink = ensureCardLink(source, card, { uid, noteId: result.noteId }, this.settings.defaultLinkText);
-				const updated = ensureObsidianTag(withLink, 'anki-card-link');
-				editor.setValue(updated);
-			} catch (error) {
-				throw new AnkiCardLinkError('CARD_LINK_WRITE_FAILED', `Anki note ${result.noteId} was synchronized with UID ${uid}, but the Markdown link could not be written.`, { cause: error });
-			}
-			this.cardLocations.set(uid, file.path);
-			await this.savePluginData();
-			this.showSynchronizationReport([{ status: result.status, card: describeCard(card), noteId: result.noteId }]);
+			await this.syncCards(editor, source, file.path, [card], []);
 		} catch (error) {
 			if (card === undefined) {
 				this.handleError(error);
@@ -569,56 +560,84 @@ export default class AnkiCardLinkPlugin extends Plugin {
 				card: `Line ${candidate.startLine + 1}`,
 				reason: this.getSynchronizationErrorMessage(candidate.error),
 			}));
-			const synchronized: Array<{ card: ParsedCard; uid: string; result: Exclude<CardSyncResult, { status: 'skipped' }> }> = [];
-			const anki = this.createAnkiConnect();
-			const service = new CardSyncService(createFileSyncClient(anki), this.settings);
-			for (const group of fileSyncGroups(cards)) {
-				const outcomes = await Promise.allSettled(group.map(async (card) => {
-					const uid = card.uid ?? generateCardUid();
-					const result = await this.syncCard(card, uid, file.path, anki, service);
-					return { uid, result };
-				}));
-				for (const [index, outcome] of outcomes.entries()) {
-					const card = group[index];
-					if (!card) continue;
-					if (outcome.status === 'rejected') {
-						entries.push({ status: 'failed', card: describeCard(card), reason: this.getSynchronizationErrorMessage(outcome.reason) });
-						continue;
-					}
-					const { uid, result } = outcome.value;
-					if (result.status === 'skipped') {
-						entries.push({ status: 'skipped', card: describeCard(card), reason: result.reason });
-					} else {
-						entries.push({ status: result.status, card: describeCard(card), noteId: result.noteId });
-						synchronized.push({ card, uid, result });
-					}
-				}
-			}
-			try {
-				let updated = ensureCardLinks(original, synchronized.map(({ card, uid, result }) => ({
-					card, uid, noteId: result.noteId,
-				})), this.settings.defaultLinkText);
-				if (synchronized.length > 0) {
-					updated = ensureObsidianTag(updated, 'anki-card-link');
-				}
-				if (updated !== original) {
-					if (editor.getValue() !== original) throw new Error('Source changed during synchronization.');
-					editor.setValue(updated);
-				}
-			} catch (error) {
-				const identities = synchronized.map((item) => `${item.result.noteId}/${item.uid}`).join(', ');
-				throw new AnkiCardLinkError('CARD_LINK_WRITE_FAILED', `Anki notes were synchronized, but Markdown links could not be written: ${identities}.`, { cause: error });
-			}
-			for (const item of synchronized) {
-				this.cardLocations.set(item.uid, file.path);
-			}
-			if (synchronized.length > 0) {
-				await this.savePluginData();
-			}
-			this.showSynchronizationReport(entries);
+			await this.syncCards(editor, original, file.path, cards, entries);
 		} catch (error) {
 			this.handleError(error);
 		}
+	}
+
+	private async syncTargets(card: ParsedCard, lines: string[]): Promise<SyncTarget[]> {
+		if (card.type !== 'choice' || (!card.mixedContent && !card.clozeLink)) {
+			return [{ card, label: this.settings.defaultLinkText }];
+		}
+		if (card.noteId === undefined || (card.linkLine !== undefined && parseCardLinkLine(lines[card.linkLine] ?? '')?.label === 'Anki-选择题')) {
+			return choiceTargets(card);
+		}
+		const [note] = await this.createAnkiConnect().notesInfo([card.noteId]);
+		if (note?.modelName === this.settings.clozeModelName) return choiceTargets(card, 'cloze');
+		if (note?.modelName === this.settings.choiceModelName) return choiceTargets(card, 'choice');
+		throw new AnkiCardLinkError('INVALID_CARD', 'Cannot identify the existing Anki note type.');
+	}
+
+	private async syncCards(editor: Editor, original: string, path: string, cards: ParsedCard[], entries: SyncReportEntry[]): Promise<void> {
+		const lines = original.split(/\r?\n/u);
+		const writes: Array<{ source: ParsedCard; links: Array<{ uid: string; noteId: number; label: string }> }> = [];
+		const anki = this.createAnkiConnect();
+		const service = new CardSyncService(createFileSyncClient(anki), this.settings);
+		for (const group of fileSyncGroups(cards)) {
+			await Promise.all(group.map(async (source) => {
+				let targets: SyncTarget[];
+				try {
+					targets = await this.syncTargets(source, lines);
+				} catch (error) {
+					entries.push({ status: 'failed', card: describeCard(source), reason: this.getSynchronizationErrorMessage(error) });
+					return;
+				}
+				const links: Array<{ uid: string; noteId: number; label: string }> = [];
+				let changed = false;
+				for (const { card, label } of targets) {
+					const uid = card.uid ?? generateCardUid();
+					let noteId = card.noteId;
+					const name = (targets.length > 1 ? label + ' · ' : '') + describeCard(card);
+					try {
+						const result = await this.syncCard(card, uid, path, anki, service);
+						if (result.status === 'skipped') {
+							entries.push({ status: 'skipped', card: name, reason: result.reason });
+						} else {
+							noteId = result.noteId;
+							changed = true;
+							entries.push({ status: result.status, card: name, noteId });
+						}
+					} catch (error) {
+						entries.push({ status: 'failed', card: name, reason: this.getSynchronizationErrorMessage(error) });
+					}
+					if (noteId !== undefined) links.push({ uid, noteId, label });
+				}
+				if (source.type === 'choice' && source.clozeLink && !source.mixedContent) {
+					const { uid, noteId } = source.clozeLink;
+					if (uid) links.push({ uid, noteId, label: 'Anki-填空题' });
+					entries.push({ status: 'skipped', card: describeCard(source), reason: 'NO_CLOZES' });
+				}
+				if (changed) writes.push({ source, links });
+			}));
+		}
+		if (writes.length) {
+			const updates = writes.sort((a, b) => a.source.startLine - b.source.startLine).flatMap(({ source, links }) => {
+				const [first, ...rest] = links;
+				return first ? [{ card: source, ...first,
+					additionalLinks: rest.map(({ uid, noteId, label }) => buildCardLink(noteId, uid, label)),
+				}] : [];
+			});
+			let updated = ensureCardLinks(original, updates, this.settings.defaultLinkText);
+			if (editor.getValue() !== original) {
+				throw new AnkiCardLinkError('CARD_LINK_WRITE_FAILED', 'Source changed during sync: ' + writes.flatMap(({ links }) => links.map((link) => link.noteId)).join(', '));
+			}
+			updated = ensureObsidianTag(updated, 'anki-card-link');
+			if (updated !== original) editor.setValue(updated);
+			for (const { links } of writes) for (const link of links) this.cardLocations.set(link.uid, path);
+			await this.savePluginData();
+		}
+		this.showSynchronizationReport(entries);
 	}
 
 	private showSynchronizationReport(entries: SyncReportEntry[]): void {

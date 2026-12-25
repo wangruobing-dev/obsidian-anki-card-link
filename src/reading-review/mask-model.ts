@@ -20,6 +20,7 @@ export interface ReadingReviewMask {
 	wholeSection?: boolean;
 	hint?: string;
 	renderAsCode?: boolean;
+	mixedGroup?: string;
 }
 
 type Section = { lineStart: number; lineEnd: number };
@@ -183,6 +184,7 @@ function buildCardMasks(lines: string[], fencedLines: ReadonlySet<number>, card:
 					const back = lines.slice(segmentStart, segmentEnd + 1).join('\n');
 					const mask = buildBackMask({ ...card, back, contentEndLine: segmentEnd }, cardIndex, segmentStart, 0);
 					mask.id += `-${segmentStart}`;
+					if (card.mixedContent) mask.mixedGroup = 'mixed-' + cardIndex;
 					masks.push(mask);
 				}
 				segmentStart = line + 1;

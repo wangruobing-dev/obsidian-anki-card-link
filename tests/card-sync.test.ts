@@ -1,3 +1,5 @@
+import { choiceTargets } from '../src/services/mixed-choice';
+import { findCardsByUid } from '../src/core/card-parser';
 import { describe, expect, it, vi } from 'vitest';
 import { getCardTitle, parseCardBlock, parseCards } from '../src/core/card-parser';
 import { DEFAULT_SETTINGS } from '../src/settings';
@@ -705,5 +707,55 @@ describe('Embed transclusion synchronization', () => {
 		if (card?.type !== 'cloze') throw new Error('Cloze card was not parsed.');
 		await expect(service(client).sync(basicInput({ card }))).resolves.toEqual({ status: 'created', noteId: 100 });
 		expect(client.createdNotes[0]?.fields.Content).toContain('![[test1#^missing]]');
+	});
+});
+
+describe('mixed choice and cloze', () => {
+	const body = '【例1】题目【B】。\n- 联接\n- 联结\n【解析】\n联接={{c1::连接}}，多用于{{c1::==具体==::提示}}\n{{c2::结合}}\n![[image.png]]';
+	const old = buildCardLink(101, 'acl-1234abcd', 'Anki');
+	const choice = buildCardLink(100, 'acl-5678abcd', 'Anki-选择题');
+	const cloze = buildCardLink(101, 'acl-1234abcd', 'Anki-填空题');
+	it('preserves the old cloze and updates both notes without duplicates', async () => {
+		const source = '引言\n\n---\n## 搭配\n\n' + body + '\n\n' + old + '\n\n---';
+		const [card] = parseCards(source);
+		if (card?.type !== 'choice') throw new Error('Expected choice');
+		const [first, second] = choiceTargets(card, 'cloze');
+		if (!first || !second) throw new Error('Missing target');
+		expect(first.card.noteId).toBeUndefined();
+		expect(second.card).toMatchObject({ content: body, noteId: 101, uid: 'acl-1234abcd' });
+		const client = new FakeAnkiClient();
+		const sync = service(client);
+		client.noteInfoById.set(101, note(101, 'Enhanced Cloze 2.1 v2'));
+		const imageMedia = new Map([['image.png', 'test.png']]);
+		const run = (target: typeof first) => sync.sync(basicInput({ card: target.card, uid: target.card.uid ?? 'acl-5678abcd', noteIdHint: target.card.noteId, imageMedia }));
+		expect(await run(first)).toMatchObject({ status: 'created', noteId: 100 });
+		expect(await run(second)).toMatchObject({ status: 'updated', noteId: 101 });
+		const fields = client.createdNotes[0]?.fields;
+		expect(fields?.Back).not.toContain('{{');
+		expect(fields?.Back).toContain('具体');
+		expect(fields?.Back).toContain('test.png');
+		expect(fields?.OptionB).toBe('联结');
+		expect(client.updatedNotes[0]?.fields.Content).toContain('{{c1::连接}}');
+		const updated = ensureCardLink(source, card, { uid: 'acl-5678abcd', noteId: 100 }, first.label, [cloze]);
+		expect(updated).toContain(choice + '\n' + cloze);
+		for (const uid of ['acl-5678abcd', 'acl-1234abcd']) expect(findCardsByUid(updated, uid)).toHaveLength(1);
+		const [again] = parseCards(updated);
+		if (again?.type !== 'choice') throw new Error('Missing choice');
+		for (const target of choiceTargets(again)) expect(await run(target)).toMatchObject({ status: 'skipped', reason: 'NO_CHANGES' });
+		expect(client.createdNotes).toHaveLength(1);
+	});
+	it('retains the cloze link after the last deletion is removed and reuses it when restored', () => {
+		const source = body + '\n\n' + choice + '\n' + cloze;
+		const [removed] = parseCards(source.replace(/\{\{.*?\}\}/gu, '文字'));
+		if (removed?.type !== 'choice') throw new Error('Missing choice');
+		expect(removed.clozeLink?.noteId).toBe(101);
+		expect(choiceTargets(removed)).toHaveLength(1);
+		const [restored] = parseCards(source);
+		if (restored?.type !== 'choice') throw new Error('Missing choice');
+		expect(choiceTargets(restored)[1]?.card.uid).toBe('acl-1234abcd');
+	});
+	it('ignores fenced examples and protects paired regions', () => {
+		expect(parseCards('题【A】\n- a\n- b\n' + '~~~\n{{c1::example}}\n~~~')[0]?.type).toBe('choice');
+		expect(parseCards('<!-- anki-card-link:cloze:start -->\n' + body + '\n<!-- anki-card-link:cloze:end -->')[0]?.type).toBe('cloze');
 	});
 });

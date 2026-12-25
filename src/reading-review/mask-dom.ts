@@ -1,3 +1,4 @@
+import { maskNestedClozes } from './nested-cloze';
 import { MarkdownRenderer, type App, type Component } from 'obsidian';
 import type { ReadingReviewMask } from './mask-model';
 
@@ -167,6 +168,7 @@ export function wrapRenderedTextWithMask(
 		}
 		exactElement.before(shell);
 		content.append(exactElement);
+		maskNestedClozes(content, mask, labels.cloze);
 		return true;
 	}
 	const range = findCompactTextRange(root, markdownToRenderedText(text), hasEmbeds)
@@ -178,6 +180,7 @@ export function wrapRenderedTextWithMask(
 		return false;
 	}
 	content.append(range.extractContents());
+	maskNestedClozes(content, mask, labels.cloze);
 	range.insertNode(shell);
 	return true;
 }
@@ -215,6 +218,7 @@ function createMaskShell(
 	const element = createEl(tag);
 	element.className = `acl-review-mask acl-review-mask--${mask.display}`;
 	element.dataset.aclReviewKind = mask.kind;
+	if (mask.mixedGroup) element.dataset.aclGroup = mask.mixedGroup;
 	element.dataset.aclReviewMaskId = mask.id;
 	if (mask.continuation) {
 		element.classList.add('acl-review-mask--continuation');

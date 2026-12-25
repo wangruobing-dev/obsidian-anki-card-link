@@ -186,7 +186,7 @@ const ENGLISH_STRINGS = {
 			skipped: 'Skipped',
 			failed: 'Failed',
 			noteId: (noteId: number) => `Anki note ${noteId}`,
-			skipReason: (reason: 'NOTE_NOT_FOUND' | 'MODEL_MISMATCH' | 'URI_UID_MISMATCH' | 'NO_CHANGES') => reason === 'NOTE_NOT_FOUND'
+			skipReason: (reason: 'NOTE_NOT_FOUND' | 'MODEL_MISMATCH' | 'URI_UID_MISMATCH' | 'NO_CHANGES' | 'NO_CLOZES') => reason === 'NO_CLOZES' ? 'No clozes left. The existing cloze note was kept unchanged.' : reason === 'NOTE_NOT_FOUND'
 				? 'The linked Anki note does not exist.'
 				: reason === 'MODEL_MISMATCH'
 					? 'The linked Anki note has a different note type.'
@@ -454,7 +454,7 @@ export function getSyncReportStrings(language: Language) {
 		skipped: '已跳过',
 		failed: '失败',
 		noteId: (noteId: number) => `Anki 笔记 ${noteId}`,
-		skipReason: (reason: 'NOTE_NOT_FOUND' | 'MODEL_MISMATCH' | 'URI_UID_MISMATCH' | 'NO_CHANGES') => reason === 'NOTE_NOT_FOUND'
+		skipReason: (reason: 'NOTE_NOT_FOUND' | 'MODEL_MISMATCH' | 'URI_UID_MISMATCH' | 'NO_CHANGES' | 'NO_CLOZES') => reason === 'NO_CLOZES' ? '已无有效挖空，已保留原填空笔记和复习记录，本次未更新填空笔记。' : reason === 'NOTE_NOT_FOUND'
 			? '链接的 Anki 笔记不存在。'
 			: reason === 'MODEL_MISMATCH'
 				? '链接的 Anki 笔记类型不一致。'

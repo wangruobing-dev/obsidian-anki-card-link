@@ -19,6 +19,7 @@ export interface ReadingReviewControllerOptions {
 export class ReadingReviewController extends Component {
 	private readonly rendered = new Map<string, WeakRef<HTMLElement>>();
 	private readonly revealedBacks = new Set<string>();
+	private readonly openGroups = new Set<string>();
 	private options: ReadingReviewControllerOptions;
 	private pointerStart?: { id: number; x: number; y: number; target: Element | null };
 
@@ -52,6 +53,7 @@ export class ReadingReviewController extends Component {
 		if (!changed) return;
 		this.rendered.clear();
 		this.revealedBacks.clear();
+		this.openGroups.clear();
 		this.rootEl.querySelectorAll('[data-acl-review-processed]').forEach((element) => {
 			delete (element as HTMLElement).dataset.aclReviewProcessed;
 		});
@@ -98,16 +100,16 @@ export class ReadingReviewController extends Component {
 				if (element.dataset.aclReviewKind === 'back') {
 					if (this.revealedBacks.has(id)) setMaskRevealed(element, true);
 				} else this.rendered.set(id, new WeakRef(element));
+				const group = element.dataset.aclGroup;
+				if (group && this.openGroups.has(group)) setMaskRevealed(element, true);
 			}
 		}
 		el.dataset.aclReviewProcessed = 'true';
 	}
 
 	revealNext(kind: ReadingReviewMaskKind): boolean {
-		const next = this.getScopeEl().querySelector<HTMLElement>(
-			`.acl-review-mask[data-acl-review-kind="${kind}"]:not(.acl-review-mask--continuation):not(.acl-review-mask--revealed)`,
-		);
-		if (next === null) {
+		const next = this.getMasks(kind).find((el) => !el.classList.contains('acl-review-mask--continuation') && !el.classList.contains('acl-review-mask--revealed'));
+		if (!next) {
 			return false;
 		}
 		this.revealMask(next.dataset.aclReviewMaskId ?? '');
@@ -121,40 +123,51 @@ export class ReadingReviewController extends Component {
 		}
 		const reveal = masks.some((element) => !element.classList.contains('acl-review-mask--revealed'));
 		for (const element of masks) {
-			this.setRevealed(element, reveal);
+			this.setOpen(element, reveal);
 		}
 		return true;
 	}
 
-	private setRevealed(element: HTMLElement, reveal: boolean): void {
+	private setOpen(element: HTMLElement, reveal: boolean): void {
 		const id = element.dataset.aclReviewMaskId;
 		if (id && element.dataset.aclReviewKind === 'back') {
 			if (reveal) this.revealedBacks.add(id);
 			else this.revealedBacks.delete(id);
 		}
+		const group = element.dataset.aclGroup;
+		if (group) {
+			if (reveal) this.openGroups.add(group);
+			else this.openGroups.delete(group);
+		}
 		setMaskRevealed(element, reveal);
+		if (!reveal && group) {
+			element.querySelectorAll<HTMLElement>('[data-acl-review-kind="cloze"]').forEach((child) => setMaskRevealed(child, false));
+		}
 	}
 
 	private masksById(id: string): HTMLElement[] {
 		if (!/^[\w-]+$/u.test(id)) return [];
 		const scope = this.getScopeEl();
 		const element = this.rendered.get(id)?.deref();
-		if (scope === this.rootEl && element && scope.contains(element)) return [element];
+		const group = element?.dataset.aclGroup;
+		if (group && /^mixed-\d+$/u.test(group)) return Array.from(scope.querySelectorAll<HTMLElement>('[data-acl-group="' + group + '"]'));
+		if (scope === this.rootEl && element && element.dataset.aclReviewKind !== 'back' && scope.contains(element)) return [element];
 		return Array.from(scope.querySelectorAll<HTMLElement>(`.acl-review-mask[data-acl-review-mask-id="${id}"]`));
 	}
 
 	revealMask(maskId: string): void {
-		for (const element of this.masksById(maskId)) this.setRevealed(element, true);
+		for (const element of this.masksById(maskId)) this.setOpen(element, true);
 	}
 
 	toggleMask(maskId: string): void {
 		const masks = this.masksById(maskId);
 		const reveal = masks.some((element) => !element.classList.contains('acl-review-mask--revealed'));
-		for (const element of masks) this.setRevealed(element, reveal);
+		for (const element of masks) this.setOpen(element, reveal);
 	}
 
 	private getMasks(kind: ReadingReviewMaskKind): HTMLElement[] {
-		return Array.from(this.getScopeEl().querySelectorAll<HTMLElement>(`.acl-review-mask[data-acl-review-kind="${kind}"]`));
+		const elements = Array.from(this.getScopeEl().querySelectorAll<HTMLElement>(`.acl-review-mask[data-acl-review-kind="${kind}"]`));
+		return elements.filter((el) => !el.parentElement?.closest('[data-acl-group]:not(.acl-review-mask--revealed)'));
 	}
 
 	private getScopeEl(): HTMLElement {

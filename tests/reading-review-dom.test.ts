@@ -71,3 +71,24 @@ describe('rendered explanation masks', () => {
 		expect(root.querySelector('.acl-review-mask img')).not.toBeNull();
 	});
 });
+
+it('keeps both deletions hidden inside a revealed choice explanation with a highlighted answer and image', () => {
+	const root = createEl('div');
+	const line = createEl('p');
+	line.append('联接：={{c1::连接}}，多用于{{c1::');
+	const mark = createEl('mark');
+	mark.textContent = '具体';
+	line.append(mark, '::提示}}的事物', createEl('img'));
+	root.append(line);
+	const answer = '联接：={{c1::连接}}，多用于{{c1::==具体==::提示}}的事物\n![[image.png]]';
+	expect(wrapRenderedTextWithMask(root, { ...mask, answer, mixedGroup: 'mixed-0' }, labels)).toBe(true);
+	const outer = root.querySelector('[data-acl-group]');
+	outer?.classList.add('acl-review-mask--revealed');
+	const children = outer?.querySelectorAll('[data-acl-review-kind="cloze"]');
+	expect(children).toHaveLength(2);
+	expect(children?.[0]?.textContent).toBe('连接');
+	expect(children?.[1]?.querySelector('mark')?.textContent).toBe('具体');
+	expect(children?.[1]?.querySelector('.acl-review-mask__hint')?.textContent).toBe('提示');
+	expect(outer?.querySelector('img')).toBeTruthy();
+	expect(outer?.textContent).not.toContain('{{');
+});

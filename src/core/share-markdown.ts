@@ -65,7 +65,7 @@ function replaceLocalImages(line: string, images: ShareImageReference[]): string
 	return result;
 }
 
-function stripClozeOutsideFences(lines: string[], fencedLines: ReadonlySet<number>): void {
+export function stripClozeOutsideFences(lines: string[], fencedLines: ReadonlySet<number>): void {
 	let start: number | undefined;
 	for (let index = 0; index <= lines.length; index += 1) {
 		const boundary = index === lines.length || fencedLines.has(index);
