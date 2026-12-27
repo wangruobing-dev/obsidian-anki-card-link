@@ -35,6 +35,7 @@ export function collectDeleteTargets(source: DeleteSource, settings: AnkiCardLin
 		}];
 	})) {
 		if (cursor !== undefined && (cursor < card.startLine || cursor > card.endLine)) continue;
+		if (cursor !== undefined && card.type === 'cloze' && card.extractedChoices?.some(range => cursor >= range.startLine && cursor <= range.endLine)) continue;
 		const { noteId, uid, linkLine } = card;
 		if (!uid || !noteId || noteId < 1 || !Number.isSafeInteger(noteId) || linkLine === undefined) continue;
 		const link = parseCardLinkLine(lines[linkLine] ?? '');

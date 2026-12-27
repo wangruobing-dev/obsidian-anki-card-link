@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { buildCardLink, ensureCardLink, parseCardLinkLine } from '../src/core/card-link';
+import { buildCardLink, ensureCardLink, ensureCardLinks, parseCardLinkLine } from '../src/core/card-link';
 import { parseCardBlock } from '../src/core/card-parser';
-import { parseCards } from '../src/core/card-parser';
+import { findCardAtLine, parseCards } from '../src/core/card-parser';
 import { CLOZE_REGION_END, CLOZE_REGION_MARKER, CLOZE_REGION_START } from '../src/core/cloze-region';
 
 describe('card links in Markdown', () => {
@@ -162,5 +162,32 @@ describe('card links in Markdown', () => {
 		expect(updated.match(/obsidian:\/\/anki-card-link/gu)).toHaveLength(1);
 		expect(updated.indexOf('value=10')).toBeLessThan(updated.indexOf(CLOZE_REGION_MARKER));
 		expect(parseCards(updated).map((card) => card.uid)).toEqual(['acl-11111111', undefined]);
+	});
+});
+
+describe('choices within Cloze notes', () => {
+	it('extracts ordinary choices without dropping examples or splitting paragraphs', () => {
+		const source = 'First {{c1::one}}\n\nQuiz【A】\n- A\n- B\n\n## Next\nExample\n\n{{c1::two}}';
+		const cards = parseCards(source);
+		expect(cards.map(card => card.type)).toEqual(['cloze', 'choice']);
+		const content = cards[0]?.type === 'cloze' ? cards[0].content : '';
+		expect(content).toContain('Example');
+		expect(content).toContain('{{c1::two}}');
+		expect(content).not.toContain('Quiz');
+	});
+
+	it.each(['', '\n\n---\n\n{{c3::next}}'])('keeps surrounding paragraphs together and writes links twice %s', suffix => {
+		const source = 'Intro {{c1::one}}\n\nQuiz【A】\n- A\n- B\nExplanation {{c2::two}}\n\n## More\nExample\n\n{{c1::three}}' + suffix;
+		const cards = parseCards(source);
+		expect(cards.map(card => card.type)).toEqual(suffix ? ['cloze', 'choice', 'cloze'] : ['cloze', 'choice']);
+		expect(cards[0]).toMatchObject({ content: 'Intro {{c1::one}}\n\n\n## More\nExample\n\n{{c1::three}}' });
+		expect(findCardAtLine(source, 3)?.type).toBe('choice');
+		const sync = (text: string) => ensureCardLinks(text, parseCards(text).map((card, index) => ({
+			card, uid: 'acl-1234abc' + index, noteId: 100 + index,
+		})), 'Anki');
+		const linked = sync(source);
+		expect(linked).toContain('Quiz【A】\n- A\n- B\nExplanation {{c2::two}}');
+		expect(parseCards(linked).map(card => card.noteId)).toEqual(suffix ? [100, 101, 102] : [100, 101]);
+		expect(sync(linked)).toBe(linked);
 	});
 });

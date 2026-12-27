@@ -89,7 +89,18 @@ export function ensureCardLinks(markdown: string, updates: CardLinkUpdate[], lab
 	const lineEnding = markdown.includes('\r\n') ? '\r\n' : '\n';
 	const output: string[] = [];
 	let cursor = 0;
-	for (const update of updates) {
+	// A Cloze spanning choices owns only its button. Never replace its source with filtered content.
+	const edits = updates.map(update => {
+		const { card } = update;
+		if (card.type !== 'cloze' || !card.extractedChoices) return update;
+		const endLine = card.linkLine ?? card.contentEndLine;
+		const startLine = card.linkLine ?? endLine + 1;
+		return { ...update, card: { ...card, startLine, endLine } };
+	});
+	if (updates.some(({ card }) => card.type === 'cloze' && card.extractedChoices)) {
+		edits.sort((a, b) => a.card.startLine - b.card.startLine || a.card.endLine - b.card.endLine);
+	}
+	for (const update of edits) {
 		const { card } = update;
 		if (card.startLine < cursor) {
 			throw new AnkiCardLinkError('CARD_LINK_WRITE_FAILED', 'Overlapping card ranges.');
@@ -103,6 +114,10 @@ export function ensureCardLinks(markdown: string, updates: CardLinkUpdate[], lab
 
 function cardReplacement(lines: string[], identity: CardLinkUpdate, label: string): string[] {
 	const { card } = identity;
+	if (card.type === 'cloze' && card.extractedChoices) {
+		const button = buildCardLink(identity.noteId, identity.uid, identity.label ?? label);
+		return card.linkLine === undefined ? ['', button, ''] : [button];
+	}
 	let contentLines = card.type === 'cloze' && card.explicitRegion
 		? lines.slice(card.startLine, (card.clozeRegionEndLine ?? card.contentEndLine) + 1)
 		: card.type === 'cloze'

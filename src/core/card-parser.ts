@@ -44,6 +44,7 @@ export interface ParsedClozeCard extends ParsedCardBase {
 	clozeRegionEndLine?: number;
 	clozeRegionStyle?: 'paired' | 'single';
 	explicitRegion: boolean;
+	extractedChoices?: LineBlock[];
 }
 
 export interface ParsedChoiceCard extends ParsedCardBase {
@@ -108,13 +109,13 @@ export function parseCards(markdown: string, syntax: CardSyntax = DEFAULT_CARD_S
  */
 export function parseCardsForReadingReview(markdown: string, syntax: CardSyntax = DEFAULT_CARD_SYNTAX): ParsedCard[] {
 	const cards = parseCards(markdown, syntax);
-	const implicitCloze = cards.length === 1 && cards[0]?.type === 'cloze' && !cards[0].explicitRegion;
+	const implicitCloze = cards.some(card => card.type === 'cloze' && !card.explicitRegion);
 	if (!implicitCloze) {
 		return cards;
 	}
 
 	const companionCards = parseCardCandidatesInternal(markdown, true, syntax, false, false)
-		.flatMap((candidate) => candidate.card === undefined || candidate.card.type === 'cloze' ? [] : [candidate.card]);
+		.flatMap((candidate) => candidate.card?.type === 'basic' ? [candidate.card] : []);
 	return [...cards, ...companionCards].sort((left, right) => left.startLine - right.startLine);
 }
 
@@ -140,19 +141,32 @@ function parseCardCandidatesInternal(
 		if (!singles.has(range.startLine)) excluded.fill(1, range.startLine, range.endLine + 1);
 	}
 	const choices = findChoiceCandidates(lines, fencedLines, excluded, bodyStartLine);
-	const mixed = choices.filter(({ card }) => card?.type === 'choice' && (card.mixedContent !== undefined || card.clozeLink !== undefined));
-	const regions = clozeScan.regions.filter((region) => region.style !== 'single'
-		|| !mixed.some((choice) => choice.startLine >= region.startLine && choice.startLine <= region.endLine
-			&& lines.slice(region.startLine, choice.startLine).every((line) => !line.trim() || ANY_HEADING.test(line))));
+	const extracted = choices.filter(choice => choice.card?.type === 'choice');
+	const remaining = lines.slice();
+	for (const choice of extracted) remaining.fill('', choice.startLine, choice.endLine + 1);
+	const scan = extracted.length && clozeScan.explicitMode ? parseClozeRegions(remaining.join('\n')) : clozeScan;
+	const regions = scan.regions;
 	for (const range of regions) excluded.fill(1, range.startLine, range.endLine + 1);
-	const choiceCandidates = choices.filter((choice) => !excluded[choice.startLine]);
-	if (!mixed.length && !clozeScan.explicitMode && allowImplicitWholeNoteCloze) {
-		const implicitCloze = parseImplicitCloze(lines);
-		if (implicitCloze !== undefined) {
-			const candidates = [implicitCloze];
-			if (rejectDuplicateUids) {
-				markDuplicateUids(candidates);
+	const choiceCandidates = choices.filter(choice => choice.card || !excluded[choice.startLine]);
+	function withChoices(candidate: CardParseCandidate): CardParseCandidate {
+		const card = candidate.card;
+		if (card?.type === 'cloze') {
+			const inside = extracted.filter(choice => choice.startLine >= card.startLine && choice.endLine <= card.endLine);
+			if (inside.length) {
+				card.extractedChoices = inside.map(({ startLine, endLine }) => ({ startLine, endLine }));
+				card.content = card.content.split('\n').filter((_, index) => {
+					const line = card.contentStartLine + index;
+					return !inside.some(choice => line >= choice.startLine && line <= choice.endLine);
+				}).join('\n');
 			}
+		}
+		return candidate;
+	}
+	if (!clozeScan.explicitMode && allowImplicitWholeNoteCloze) {
+		const implicit = parseImplicitCloze(remaining);
+		if (implicit) {
+			const candidates = [withChoices(implicit), ...extracted].sort((a, b) => a.startLine - b.startLine);
+			if (rejectDuplicateUids) markDuplicateUids(candidates);
 			return candidates;
 		}
 	}
@@ -161,7 +175,7 @@ function parseCardCandidatesInternal(
 	const blocks = findLineBlocks(lines, bodyStartLine);
 	const candidates: CardParseCandidate[] = clozeScan.explicitMode
 		? [
-			...regions.map((region) => parseExplicitCloze(lines, region, fencedLines)),
+			...regions.map((region) => withChoices(parseExplicitCloze(remaining, region, fencedLines))),
 			...clozeScan.issues.map((issue) => buildClozeIssueCandidate(issue)),
 			...choiceCandidates,
 		]
@@ -230,7 +244,8 @@ export function normalizeChoiceAnswers(rawAnswer: string): ChoiceOptionId[] {
 }
 
 export function findCardAtLine(markdown: string, line: number, syntax: CardSyntax = DEFAULT_CARD_SYNTAX): ParsedCard | undefined {
-	return parseCards(markdown, syntax).find((card) => line >= card.startLine && line <= card.endLine);
+	return parseCards(markdown, syntax).find((card) => line >= card.startLine && line <= card.endLine
+		&& !(card.type === 'cloze' && card.extractedChoices?.some(range => line >= range.startLine && line <= range.endLine)));
 }
 
 export function findCardsByUid(markdown: string, uid: string, syntax: CardSyntax = DEFAULT_CARD_SYNTAX): ParsedCard[] {

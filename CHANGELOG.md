@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+## 1.9.1 - 2026-12-27
+
+- Extract multiple-choice questions without splitting the surrounding Cloze note at blank lines or headings. Use a standalone `---` to separate notes.
+- Preserve question text and links when syncing the surrounding note, and target the question when the cursor is inside it.
+
 ## 1.9.0 - 2026-12-27
 
 - Review clozes inside choice explanations and sync them as separate Anki notes. Removing all clozes keeps the existing cloze note and its review history.

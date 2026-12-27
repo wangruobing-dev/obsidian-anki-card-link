@@ -159,11 +159,11 @@ describe('single-marker Cloze note regions', () => {
 		expect(parseCards(source)).toHaveLength(0);
 	});
 
-	it('does not parse Basic or Choice syntax inside a single-marker card', () => {
+	it('extracts a choice with cloze explanation from a delimited segment', () => {
 		const source = `${CLOZE_REGION_MARKER}\n问题::答案\n\n### 题目【A】\n- A\n- B\n\n{{c1::填空}}`;
 		const cards = parseCards(source);
-		expect(cards).toHaveLength(1);
-		expect(cards[0]).toMatchObject({ type: 'cloze' });
+		expect(cards.map(card => card.type)).toEqual(['basic', 'choice']);
+		expect(cards[1]?.type === 'choice' && cards[1].mixedContent).toContain('{{c1::');
 	});
 
 	it('ignores empty, consecutive, trailing, and ordinary-text segments', () => {
