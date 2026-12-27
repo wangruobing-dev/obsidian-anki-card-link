@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+## 1.9.0 - 2026-12-27
+
+- Review clozes inside choice explanations and sync them as separate Anki notes. Removing all clozes keeps the existing cloze note and its review history.
+- Reveal each explanation as a group, including embedded blocks, lists and tables.
+- Batch whole-note sync requests and write successful links back in one pass.
+- Render HTML line breaks in regular text, preserve code examples and use pale yellow for default highlights.
+
 ## 1.8.0 - 2026-12-21
 
 - Delete linked Anki notes on desktop from the current card, a selection within one file, or multiple Markdown files in the file explorer.
