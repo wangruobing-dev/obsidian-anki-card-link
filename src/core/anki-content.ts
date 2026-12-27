@@ -184,12 +184,13 @@ function renderNormalMarkdown(
 	parts.push(markdown.slice(offset));
 
 	let html = escapeHtml(parts.join(''))
+		.replace(/&lt;[bB][rR][ \t]*\/?&gt;/gu, '<br>')
 		// 只处理同一行的成对标记，代码、公式和链接地址已由占位符保护。
 		.replace(/(?<!=)==(?!=)([^\n\u2028]+?)(?<!=)==(?!=)/gu, (_match, content: string) => {
 			const marker = String.fromCodePoint(content.codePointAt(0) ?? 0);
 			const background = highlightBackgrounds.get(marker);
 			const text = background === undefined ? content : content.slice(marker.length);
-			return `<mark style="background-color: ${background ?? '#c5d0dc'}; color: #1f1f1f;">${text}</mark>`;
+			return `<mark style="background-color: ${background ?? '#ffe69a'}; color: #1f1f1f;">${text}</mark>`;
 		})
 		.replace(/\*\*([^*\n]+)\*\*/gu, '<strong>$1</strong>')
 		.replace(/__([^_\n]+)__/gu, '<strong>$1</strong>')

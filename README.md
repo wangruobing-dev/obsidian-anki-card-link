@@ -99,9 +99,11 @@ Place `---` between notes with blank lines on both sides. A first-line rule can 
 
 Under **Settings → Hotkeys**, search for **Anki Card Link**. The `insert-cloze-region` command is named **Cloze: Insert note region**. It inserts a separator before the current selection, or inserts a separator plus an editable blank body line when there is no selection. Suggested shortcuts are Ctrl+Alt+C on Windows/Linux and Command+Option+C on macOS; the plugin does not bind them automatically.
 
+Plain `<br>`, `<br/>`, and `<br />` create line breaks in Anki. Code examples keep the literal tags. Sync existing cards again to apply the fix.
+
 When synchronizing, Markdown headings level 1–6 become `<h1>`–`<h6>`. Unordered/ordered lists, blockquotes, horizontal rules, bold, italic, strikethrough, inline/fenced code, and uploaded images are also rendered as Anki HTML instead of exposing Markdown markers.
 
-Paired `==highlight==` markers on the same line become cool-gray highlights with dark text in Anki's editor and review view. A color marker immediately after the opening `==`, such as `==🔴red highlight==`, selects the corresponding red, orange, yellow, green, blue, or purple background. Obsidian's circle and square color markers are supported and omitted from the displayed text. Highlights can be combined with bold text and Cloze. Unpaired or escaped markers, code, math, and link destinations are not highlighted. Resync an existing note to apply the formatting in place. The source Markdown stays unchanged.
+Paired `==highlight==` markers on the same line become pale yellow highlights with dark text in Anki's editor and review view. A color marker immediately after the opening `==`, such as `==🔴red highlight==`, selects the corresponding red, orange, yellow, green, blue, or purple background. Obsidian's circle and square color markers are supported and omitted from the displayed text. Highlights can be combined with bold text and Cloze. Unpaired or escaped markers, code, math, and link destinations are not highlighted. Resync an existing note to apply the formatting in place. The source Markdown stays unchanged.
 
 #### Clozes in choice explanations
 

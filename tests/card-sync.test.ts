@@ -129,7 +129,7 @@ describe('Markdown link synchronization', () => {
 
 		await expect(sync.sync(input)).resolves.toEqual({ status: 'updated', noteId: 100 });
 		expect(existing.fields.Content.value).toBe(
-			'<h1>cards</h1><mark style="background-color: #c5d0dc; color: #1f1f1f;">默认颜色</mark><br>'
+			'<h1>cards</h1><mark style="background-color: #ffe69a; color: #1f1f1f;">默认颜色</mark><br>'
 				+ '<mark style="background-color: #fb7b8c; color: #1f1f1f;">红色</mark><br>你好{{c1::答案}}',
 		);
 		expect(existing.cards).toEqual(originalCards);
@@ -149,7 +149,7 @@ describe('Markdown link synchronization', () => {
 		if (card === null) throw new Error('Test card was not parsed.');
 		const input = basicInput({ card });
 		await sync.sync(input);
-		const highlight = '<mark style="background-color: #c5d0dc; color: #1f1f1f;">33</mark>';
+		const highlight = '<mark style="background-color: #ffe69a; color: #1f1f1f;">33</mark>';
 		const existing = client.noteInfoById.get(100)!;
 		expect(existing.fields[field]?.value).toContain(highlight);
 		existing.fields[field]!.value = existing.fields[field]!.value.replace(highlight, '==33==');

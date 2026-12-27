@@ -3,7 +3,7 @@ import { toAnkiHtml } from '../src/core/anki-content';
 import { createInternalLinkResolver } from '../src/services/internal-link-resolver';
 
 describe('Anki HTML content conversion', () => {
-	const mark = (text: string, background = '#c5d0dc'): string => `<mark style="background-color: ${background}; color: #1f1f1f;">${text}</mark>`;
+	const mark = (text: string, background = '#ffe69a'): string => `<mark style="background-color: ${background}; color: #1f1f1f;">${text}</mark>`;
 	it.each([
 		['🔴', '🟥', '红色', '#fb7b8c'],
 		['🟠', '🟧', '橙色', '#ff9c47'],
@@ -139,6 +139,11 @@ describe('Anki HTML content conversion', () => {
 		expect(toAnkiHtml('```sql\nselect <column>\nfrom table_name;\n```')).toBe(
 			'<div style="text-align: center;"><pre style="display: inline-block; text-align: left;"><code class="language-sql">select &lt;column&gt;\nfrom table_name;</code></pre></div>',
 		);
+	});
+
+	it('renders plain line breaks but keeps code and tags with attributes escaped', () => {
+		expect(toAnkiHtml('①甲<br>②乙<br/>③丙<BR />排序')).toBe('①甲<br>②乙<br>③丙<br>排序');
+		expect(toAnkiHtml('`<br>`<br onclick=x>')).toBe('<code>&lt;br&gt;</code>&lt;br onclick=x&gt;');
 	});
 
 	it('keeps ordinary Markdown behavior and safely handles an unfinished code block', () => {
@@ -287,7 +292,7 @@ describe('Anki HTML internal link conversion', () => {
 
 	it('renders wiki links inside highlights and tables with escaped alias pipes', () => {
 		expect(toAnkiHtml('==[[test1]]==', undefined, resolve)).toBe(
-			`<mark style="background-color: #c5d0dc; color: #1f1f1f;">${anchor('test1.md', 'test1')}</mark>`,
+			`<mark style="background-color: #ffe69a; color: #1f1f1f;">${anchor('test1.md', 'test1')}</mark>`,
 		);
 		expect(toAnkiHtml('| 链接 |\n| --- |\n| [[test1\\|别名]] |', undefined, resolve)).toContain(anchor('test1.md', '别名'));
 	});
