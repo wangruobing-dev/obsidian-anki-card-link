@@ -1,6 +1,10 @@
 import type { AnkiCardLinkError, Language, SearchType } from './types';
 
 const ENGLISH_STRINGS = {
+	syncPicker: {
+		confirm: (count: number) => `Sync (${count})`,
+		changed: 'The file changed. Open the card picker again.',
+	},
 	deletion: {
 		title: 'Delete linked Anki notes?',
 		warning: 'This deletes the selected notes and all their cards from Anki. Only their links are removed from Markdown. Syncing again creates new notes.',
@@ -17,7 +21,7 @@ const ENGLISH_STRINGS = {
 		insertLink: 'Insert link',
 		openLink: 'Open link',
 		syncCurrentCard: 'Sync current card to Anki',
-		syncCurrentFile: 'Sync all cards in current file to Anki',
+		syncCurrentFile: 'Select cards in current file to sync to Anki',
 		clozeNextNumber: 'Cloze selection with next number',
 		clozeCurrentNumber: 'Cloze selection with current number',
 		insertClozeRegion: 'Cloze: Insert note region',
@@ -229,6 +233,10 @@ const ENGLISH_STRINGS = {
 } as const;
 
 const CHINESE_STRINGS = {
+	syncPicker: {
+		confirm: (count: number) => `同步 (${count})`,
+		changed: '文件已变化，请重新选择要同步的卡片。',
+	},
 	deletion: {
 		title: '确认删除关联的 Anki 笔记？',
 		warning: '选中的 Anki 笔记及其生成的全部卡片都会被删除。Obsidian 保留原文，只移除对应按钮。再次同步会创建新笔记。',
@@ -245,7 +253,7 @@ const CHINESE_STRINGS = {
 		insertLink: '插入链接',
 		openLink: '打开链接',
 		syncCurrentCard: '同步当前卡片到 Anki',
-		syncCurrentFile: '同步当前文件中的全部卡片到 Anki',
+		syncCurrentFile: '多选同步当前文件中的卡片到 Anki',
 		clozeNextNumber: '挖空：使用新编号',
 		clozeCurrentNumber: '挖空：沿用当前编号',
 		insertClozeRegion: 'Cloze：插入笔记区域',

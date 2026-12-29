@@ -101,14 +101,14 @@ export function createFileSyncClient(anki: AnkiConnectService): AnkiSyncClient {
 }
 
 /** Bound concurrent media uploads and keep repeated note IDs in separate reads. */
-export function* fileSyncGroups(cards: ParsedCard[]): Generator<ParsedCard[]> {
+export function* fileSyncGroups(cards: ParsedCard[], limit = 1000): Generator<ParsedCard[]> {
 	let group: ParsedCard[] = [];
 	const ids = new Set<number>();
 	let media = 0;
 	for (const card of cards) {
 		const contents = card.type === 'cloze' ? [card.content] : [card.front, card.back, ...(card.type === 'choice' ? card.options : [])];
 		const hasMedia = contents.some((text) => text.includes('!['));
-		if (group.length >= 1000 || (hasMedia && media >= 4) || (card.noteId !== undefined && ids.has(card.noteId))) {
+		if (group.length >= limit || (hasMedia && media >= 4) || (card.noteId !== undefined && ids.has(card.noteId))) {
 			yield group;
 			group = [];
 			ids.clear();

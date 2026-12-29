@@ -165,7 +165,7 @@ This is a visual review aid, not encryption. Answers remain visible in editing m
 
 File sync checks each note type once and batches Anki reads and writes. Each linked note still requires a matching note ID, note type and UID. Only successful creations and updates get their links written back.
 
-Use **Sync current card to Anki** or **Sync all cards in current file to Anki**. On first sync, the plugin generates a UID in memory, creates the Anki note, then writes exactly one v2 button after Anki returns a noteId. An Anki failure leaves Markdown unchanged. A Markdown write failure reports the noteId and UID and does not delete the Anki note.
+Use **Sync current card to Anki** or **Select cards in current file to sync to Anki**. Select one, several, or all cards and confirm. A choice question with clozes syncs both notes together. On first sync, the plugin generates a UID in memory, creates the Anki note, then writes exactly one v2 button after Anki returns a noteId. An Anki failure leaves Markdown unchanged. A Markdown write failure reports the noteId and UID and does not delete the Anki note.
 
 Basic and Choice fronts display the question without an automatically added filename heading. Their title fields still store the Vault-relative file path without `.md`, such as `test/Calculation`. Headings written in the source content are preserved, and Cloze content still receives the filename H1. Resyncing an existing Basic or Choice card removes the old automatic heading while retaining its note/card IDs and review history. The Markdown source note is not rewritten to make this change.
 
@@ -276,3 +276,9 @@ npm run build
 ```
 
 Complete [`docs/manual-test-checklist.md`](docs/manual-test-checklist.md) before publishing. MIT licensed.
+
+### Sync a folder to Anki
+
+On desktop, right-click a folder and choose **Sync multiple files to Anki**. Select files or directories and start the sync. Subfolders are included by default. Searching preserves selections. Turning off subfolders clears nested selections.
+
+Progress counts source cards. A mixed question can produce multiple Anki notes. Click the bottom-right indicator to restore hidden progress. Stopping allows the current batch to finish writing links. Expand a task for details or retry failed cards. After a file conflict or write error, verify the Anki notes and source before rescanning.

@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+## 1.10.0 - 2026-12-29
+
+- Select files from a folder tree on desktop and sync their cards to Anki. Search paths, include subfolders and see card counts before starting.
+- Track file and card progress, hide or stop a running sync, inspect errors and retry failed cards. Skip writeback if the source changes.
+- Choose one, several or all cards when syncing the current note.
+
 ## 1.9.1 - 2026-12-27
 
 - Extract multiple-choice questions without splitting the surrounding Cloze note at blank lines or headings. Use a standalone `---` to separate notes.

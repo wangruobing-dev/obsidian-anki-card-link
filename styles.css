@@ -358,3 +358,24 @@
 .acl-review-mask > .acl-review-mask__content[hidden] {
 	display: none;
 }
+
+.modal.acl-folder-modal { width: min(760px, 94vw); }
+.acl-folder { display: grid; gap: 14px; overflow-wrap: anywhere; }
+.acl-folder-path { color: var(--text-muted); font-size: var(--font-ui-small); }
+.acl-folder progress, .acl-folder input[type="search"] { width: 100%; }
+.acl-folder progress { height: 18px; accent-color: var(--interactive-accent); }
+.acl-folder-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 12px; }
+.acl-folder-actions > span, .acl-folder-actions > label:first-child { margin-right: auto; }
+.acl-folder-list {
+	max-height: 42vh;
+	overflow: auto;
+	border: 1px solid var(--background-modifier-border);
+	border-radius: var(--radius-m);
+	padding: 10px;
+	font-size: var(--font-ui-small);
+}
+.acl-folder-list details > :not(summary) { margin-inline-start: 18px; }
+.acl-folder-list summary, .acl-folder label { cursor: pointer; padding: 5px 0; }
+.acl-folder-list > label, .acl-folder-list details > label { display: block; }
+.acl-folder-list summary:hover, .acl-folder-list label:hover { background: var(--background-modifier-hover); }
+.acl-folder-error { color: var(--text-error); }

@@ -1,5 +1,7 @@
+import { AnkiFolderModal } from './ui/anki-folder-modal';
+import type { FolderJob } from './services/anki-folder';
 import { maskNestedClozes } from './reading-review/nested-cloze';
-import { Component, MarkdownRenderer, MarkdownView, Notice, Platform, Plugin, TFile, editorInfoField, getAllTags, type Editor, type MarkdownFileInfo } from 'obsidian';
+import { Component, MarkdownRenderer, MarkdownView, Notice, Platform, Plugin, TFile, TFolder, editorInfoField, getAllTags, type Editor, type MarkdownFileInfo } from 'obsidian';
 import { generateCardUid } from './core/card-identity';
 import { choiceTargets, type SyncTarget } from './services/mixed-choice';
 import { buildCardLink, ensureCardLinks, parseCardLinkLine } from './core/card-link';
@@ -37,7 +39,7 @@ import { createPlatformRouter } from './platform/router';
 import { exportMarkdownToWord } from './platform/export-word';
 import { AnkiConnectService } from './services/anki-connect';
 import { collectDeleteTargets, deleteLinkedNotes, type DeleteSource, type DeleteTarget } from './services/card-delete';
-import { DeleteNotesModal } from './ui/delete-notes-modal';
+import { CardPickerModal } from './ui/card-picker-modal';
 import { CardLocationIndex } from './services/card-location-index';
 import { createFileSyncClient, fileSyncGroups } from './services/file-sync-client';
 import { CardSyncService, type CardSyncResult } from './services/card-sync';
@@ -85,6 +87,7 @@ export default class AnkiCardLinkPlugin extends Plugin {
 	private feishuApi?: FeishuApiService;
 	private youdaoSyncIndex = new YoudaoSyncIndex();
 	private youdaoApi?: YoudaoApiService;
+	private folderModal?: AnkiFolderModal;
 	private feishuBatchTask?: FeishuBatchSyncTask<TFile>;
 	private feishuBatchProgressModal?: FeishuBatchProgressModal;
 	private feishuBatchProgressToast?: FeishuBatchProgressToast;
@@ -146,6 +149,12 @@ export default class AnkiCardLinkPlugin extends Plugin {
 			}
 		}));
 		this.registerEvent(this.app.workspace.on('file-menu', (menu, file) => {
+			if (file instanceof TFolder && Platform.isDesktopApp) {
+				menu.addItem(item => item.setIcon('files').setTitle(this.settings.language === 'zh-CN'
+					? '同步多个文件到 Anki' : 'Sync multiple files to Anki')
+					.onClick(() => this.openAnkiFolder(file)));
+				return;
+			}
 			if (!(file instanceof TFile) || file.extension !== 'md') return;
 			const strings = getStrings(this.settings.language);
 			if (Platform.isDesktopApp) {
@@ -229,7 +238,7 @@ export default class AnkiCardLinkPlugin extends Plugin {
 			editorCallback: (editor, context) => void this.chooseAnkiNotes([], { editor, context }),
 		});
 		this.addCommand({ id: 'sync-current-card', name: strings.commands.syncCurrentCard, editorCallback: (editor, context) => void this.syncCurrentCard(editor, context) });
-		this.addCommand({ id: 'sync-current-file', name: strings.commands.syncCurrentFile, editorCallback: (editor, context) => void this.syncCurrentFile(editor, context) });
+		this.addCommand({ id: 'sync-current-file', name: strings.commands.syncCurrentFile, editorCallback: (editor, context) => this.syncCurrentFile(editor, context) });
 		this.addCommand({
 			id: 'sync-current-note-to-feishu',
 			name: strings.commands.syncCurrentNoteToFeishu,
@@ -373,6 +382,7 @@ export default class AnkiCardLinkPlugin extends Plugin {
 	}
 
 	override onunload(): void {
+		this.folderModal?.dispose();
 		this.cancelReadingPreparation();
 		this.readingReviewControllers.clear();
 		this.feishuBatchProgressToast?.dispose();
@@ -497,7 +507,7 @@ export default class AnkiCardLinkPlugin extends Plugin {
 				new Notice(getStrings(this.settings.language).deletion.empty);
 				return;
 			}
-			new DeleteNotesModal(this.app, this.settings.language, targets, (selected) => void this.deleteAnkiNotes(selected)).open();
+			new CardPickerModal(this.app, this.settings.language, 'delete', targets, (selected) => void this.deleteAnkiNotes(selected)).open();
 		} catch (error) {
 			this.handleError(error);
 		}
@@ -544,7 +554,7 @@ export default class AnkiCardLinkPlugin extends Plugin {
 		}
 	}
 
-	private async syncCurrentFile(editor: Editor, context: MarkdownFileInfo): Promise<void> {
+	private syncCurrentFile(editor: Editor, context: MarkdownFileInfo): void {
 		try {
 			this.requireDesktopSync();
 			const file = this.requireMarkdownFile(context);
@@ -560,7 +570,20 @@ export default class AnkiCardLinkPlugin extends Plugin {
 				card: `Line ${candidate.startLine + 1}`,
 				reason: this.getSynchronizationErrorMessage(candidate.error),
 			}));
-			await this.syncCards(editor, original, file.path, cards, entries);
+			if (!cards.length) {
+				this.showSynchronizationReport(entries);
+				return;
+			}
+			const path = file.path;
+			const targets = cards.map((card) => ({ card, path }));
+			new CardPickerModal(this.app, this.settings.language, 'sync', targets, (selected) => {
+				if (context.file?.path !== path || editor.getValue() !== original) {
+					new Notice(getStrings(this.settings.language).syncPicker.changed);
+					return;
+				}
+				void this.syncCards(editor, original, path, selected.map(({ card }) => card), entries)
+					.catch((error: unknown) => this.handleError(error));
+			}).open();
 		} catch (error) {
 			this.handleError(error);
 		}
@@ -579,18 +602,36 @@ export default class AnkiCardLinkPlugin extends Plugin {
 		throw new AnkiCardLinkError('INVALID_CARD', 'Cannot identify the existing Anki note type.');
 	}
 
-	private async syncCards(editor: Editor, original: string, path: string, cards: ParsedCard[], entries: SyncReportEntry[]): Promise<void> {
+	private openAnkiFolder(folder: TFolder): void {
+		if (this.folderModal?.running) {
+			this.folderModal.restore();
+			return;
+		}
+		this.folderModal?.dispose();
+		const syntax = buildCardSyntax(this.settings);
+		this.folderModal = new AnkiFolderModal(this.app, folder, this.settings.language,
+			text => parseCardCandidates(text, syntax),
+			(row, cards, entries, job) => this.syncCards(job, row.text, row.path, cards, entries),
+			error => this.getSynchronizationErrorMessage(error));
+		this.folderModal.open();
+	}
+
+	private async syncCards(destination: Editor | FolderJob, original: string, path: string, cards: ParsedCard[], entries: SyncReportEntry[]): Promise<void> {
+		const job = 'complete' in destination ? destination : undefined;
 		const lines = original.split(/\r?\n/u);
 		const writes: Array<{ source: ParsedCard; links: Array<{ uid: string; noteId: number; label: string }> }> = [];
 		const anki = this.createAnkiConnect();
 		const service = new CardSyncService(createFileSyncClient(anki), this.settings);
-		for (const group of fileSyncGroups(cards)) {
+		for (const group of fileSyncGroups(cards, job ? 8 : 1000)) {
+			if (job?.stopped()) break;
 			await Promise.all(group.map(async (source) => {
 				let targets: SyncTarget[];
+				let failed = false;
 				try {
 					targets = await this.syncTargets(source, lines);
 				} catch (error) {
 					entries.push({ status: 'failed', card: describeCard(source), reason: this.getSynchronizationErrorMessage(error) });
+					job?.complete(source, true);
 					return;
 				}
 				const links: Array<{ uid: string; noteId: number; label: string }> = [];
@@ -609,6 +650,7 @@ export default class AnkiCardLinkPlugin extends Plugin {
 							entries.push({ status: result.status, card: name, noteId });
 						}
 					} catch (error) {
+						failed = true;
 						entries.push({ status: 'failed', card: name, reason: this.getSynchronizationErrorMessage(error) });
 					}
 					if (noteId !== undefined) links.push({ uid, noteId, label });
@@ -619,6 +661,7 @@ export default class AnkiCardLinkPlugin extends Plugin {
 					entries.push({ status: 'skipped', card: describeCard(source), reason: 'NO_CLOZES' });
 				}
 				if (changed) writes.push({ source, links });
+				job?.complete(source, failed);
 			}));
 		}
 		if (writes.length) {
@@ -629,15 +672,18 @@ export default class AnkiCardLinkPlugin extends Plugin {
 				}] : [];
 			});
 			let updated = ensureCardLinks(original, updates, this.settings.defaultLinkText);
-			if (editor.getValue() !== original) {
+			if ('getValue' in destination && destination.getValue() !== original) {
 				throw new AnkiCardLinkError('CARD_LINK_WRITE_FAILED', 'Source changed during sync: ' + writes.flatMap(({ links }) => links.map((link) => link.noteId)).join(', '));
 			}
 			updated = ensureObsidianTag(updated, 'anki-card-link');
-			if (updated !== original) editor.setValue(updated);
+			if (updated !== original) {
+				if ('getValue' in destination) destination.setValue(updated);
+				else await destination.write(updated);
+			}
 			for (const { links } of writes) for (const link of links) this.cardLocations.set(link.uid, path);
 			await this.savePluginData();
 		}
-		this.showSynchronizationReport(entries);
+		if (!job) this.showSynchronizationReport(entries);
 	}
 
 	private showSynchronizationReport(entries: SyncReportEntry[]): void {
