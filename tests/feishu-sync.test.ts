@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { DEFAULT_SETTINGS } from '../src/settings';
 import { FeishuApiError, type FeishuDriveEntry, type FeishuDocumentInfo, type FeishuImageUpload, type FeishuSyncApi } from '../src/services/feishu-api';
+import { FeishuBatchSyncTask } from '../src/services/feishu-batch-sync';
 import { FeishuSyncIndex } from '../src/services/feishu-sync-index';
 import { FeishuSyncService, type FeishuSyncHost } from '../src/services/feishu-sync';
 import { AnkiCardLinkError, type FeishuShareMode } from '../src/types';
@@ -8,6 +9,22 @@ import { AnkiCardLinkError, type FeishuShareMode } from '../src/types';
 vi.mock('obsidian', () => ({ TFile: class TFile {} }));
 
 describe('FeishuSyncService', () => {
+	it('publishes block references in every batch file without uploading them', async () => {
+		const api = new FakeFeishuApi();
+		const sync = service(api, new FeishuSyncIndex());
+		const task = new FeishuBatchSyncTask({
+			files: ['A.md', 'B.md'],
+			pathOf: path => path,
+			syncFile: path => sync.syncNote(path, '![[词语积累#^bf154f]]\n![[a.png]]'),
+		});
+		expect(await task.run()).toMatchObject({ completed: 2, failed: 0 });
+		expect(api.replaced).toHaveLength(2);
+		for (const { markdown, images } of api.replaced) {
+			expect(markdown).toContain('![[词语积累#^bf154f]]');
+			expect(images.map(image => image.reference)).toEqual(['a.png']);
+		}
+	});
+
 	it('creates missing folders and a new document without matching by title', async () => {
 		const api = new FakeFeishuApi();
 		api.folderEntries.set('root', [{ token: 'stranger', name: 'IOC', type: 'docx', parentToken: 'root' }]);

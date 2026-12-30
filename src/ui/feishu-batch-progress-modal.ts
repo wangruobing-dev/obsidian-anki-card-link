@@ -47,7 +47,8 @@ export class FeishuBatchProgressModal extends Modal {
 			: status === 'completed'
 				? strings.titles.feishuBatchCompleted
 				: strings.titles.feishuBatchProgress);
-		this.contentEl.createDiv({ text: getCurrentText(progress, status, this.language), cls: 'anki-card-link-feishu-progress__current' });
+		const current = this.contentEl.createDiv({ text: getCurrentText(progress, status, this.language), cls: 'anki-card-link-feishu-progress__current' });
+		if (status === 'running') current.addClass('anki-card-link-sync-active');
 		this.contentEl.createDiv({ text: strings.labels.feishuBatchProcessed(progress.completed, progress.total) });
 		const percent = progress.total === 0 ? 0 : Math.round(progress.completed / progress.total * 100);
 		const meter = this.contentEl.createEl('progress', { cls: 'anki-card-link-feishu-progress__meter' });

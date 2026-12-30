@@ -1,10 +1,12 @@
-import { findObsidianImageEmbeds } from './anki-media';
+import { findObsidianImageEmbeds, splitEmbedSubpath } from './anki-media';
 import { getFencedLines } from './markdown-fence';
 
 const CLOZE_OPENING = /\{\{c[1-9]\d*::/u;
 const CLOZE_REGION_MARKER = /^\s*<!--\s*anki-card-link:cloze(?::(?:start|end))?\s*-->\s*$/u;
 const ANKI_MARKDOWN_LINK = /!?\[(?:\\.|[^\]\\])*\]\(\s*<?obsidian:\/\/anki-card-link(?:-open)?\?[^)\s>]+>?\s*\)/giu;
 const ANKI_RAW_URI = /<?obsidian:\/\/anki-card-link(?:-open)?\?[^\s>]+>?/giu;
+// Include unsupported image formats so the sync service can still report them.
+const IMAGE_PATH = /\.(?:apng|avif|bmp|gif|heic|heif|ico|jpe?g|jxl|png|svg|tiff?|webp)$/iu;
 const EXTERNAL_REFERENCE = /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/iu;
 
 export interface ShareImageReference {
@@ -50,13 +52,20 @@ function stripYamlFrontmatter(markdown: string): string {
 function replaceLocalImages(line: string, images: ShareImageReference[]): string {
 	let result = line;
 	const replacements = findObsidianImageEmbeds(line).map((embed) => {
+		const raw = line.slice(embed.index, embed.index + embed.length);
+		const { target } = splitEmbedSubpath(embed.reference);
+		if (!EXTERNAL_REFERENCE.test(target) && /\.md$/iu.test(target) && embed.style === 'markdown') {
+			return { ...embed, replacement: raw.slice(1) };
+		}
+		if (embed.style === 'wiki' && !EXTERNAL_REFERENCE.test(target) && !IMAGE_PATH.test(target)) {
+			return { ...embed, replacement: raw };
+		}
 		if (EXTERNAL_REFERENCE.test(embed.reference)) {
-			const raw = line.slice(embed.index, embed.index + embed.length);
 			return { ...embed, replacement: raw.startsWith('![') && !raw.startsWith('![[') ? raw.slice(1) : `[external image](${embed.reference})` };
 		}
 		const index = images.length;
 		const placeholder = `https://anki-card-link.invalid/local-image/${index}`;
-		images.push({ reference: embed.reference, placeholder });
+		images.push({ reference: target, placeholder });
 		return { ...embed, replacement: `![local image ${index + 1}](${placeholder})` };
 	});
 	for (const embed of replacements.reverse()) {

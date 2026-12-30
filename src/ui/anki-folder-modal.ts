@@ -196,6 +196,7 @@ export class AnkiFolderModal extends Modal {
 		this.root.empty();
 		this.setTitle(t('同步进度', 'Sync progress'));
 		const state = this.root.createEl('strong', { text: t('正在同步到 Anki…', 'Syncing to Anki…') });
+		state.addClass('anki-card-link-sync-active');
 		const pathEl = this.root.createDiv({ cls: 'acl-folder-path' });
 		const count = this.root.createDiv();
 		const bar = this.root.createEl('progress');
@@ -277,6 +278,7 @@ export class AnkiFolderModal extends Modal {
 		this.running = false;
 		if (this.disposed) return;
 		pathEl.empty();
+		state.removeClass('anki-card-link-sync-active');
 		state.setText(this.stopped ? t('同步已停止', 'Sync stopped') : t('同步结束', 'Sync finished'));
 		actions.empty();
 		if (retry.length) actions.createEl('button', { text: t('仅重试失败卡片', 'Retry failed cards') }).onclick = () => void this.run(retry);

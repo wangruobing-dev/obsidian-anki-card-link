@@ -70,6 +70,7 @@ import { ReadingReviewControllerRegistry, type ReadingReviewController } from '.
 import { prepareReadingReview, processReadingReviewSection } from './reading-review/markdown-processor';
 import type { ReadingReviewMaskKind } from './reading-review/mask-model';
 import { LOCALIZED_COMMAND_IDS } from './reading-review/command-ids';
+import { withSyncProgress } from './ui/sync-progress';
 import { showSyncReport, type SyncReportEntry } from './ui/sync-report-notice';
 import { showFeishuLinkNotice } from './ui/feishu-link-notice';
 import { FeishuFilePickerModal } from './ui/feishu-file-picker-modal';
@@ -544,7 +545,7 @@ export default class AnkiCardLinkPlugin extends Plugin {
 				const invalid = parseCardCandidates(source, syntax).find((candidate) => candidate.error !== undefined && cursor.line >= candidate.startLine && cursor.line <= candidate.endLine);
 				throw invalid?.error ?? new AnkiCardLinkError('CURRENT_CARD_NOT_FOUND', 'The cursor is not inside a supported card.');
 			}
-			await this.syncCards(editor, source, file.path, [card], []);
+			await this.syncEditorCards(editor, source, file.path, [card], []);
 		} catch (error) {
 			if (card === undefined) {
 				this.handleError(error);
@@ -581,7 +582,7 @@ export default class AnkiCardLinkPlugin extends Plugin {
 					new Notice(getStrings(this.settings.language).syncPicker.changed);
 					return;
 				}
-				void this.syncCards(editor, original, path, selected.map(({ card }) => card), entries)
+				void this.syncEditorCards(editor, original, path, selected.map(({ card }) => card), entries)
 					.catch((error: unknown) => this.handleError(error));
 			}).open();
 		} catch (error) {
@@ -616,8 +617,15 @@ export default class AnkiCardLinkPlugin extends Plugin {
 		this.folderModal.open();
 	}
 
-	private async syncCards(destination: Editor | FolderJob, original: string, path: string, cards: ParsedCard[], entries: SyncReportEntry[]): Promise<void> {
+	private async syncEditorCards(editor: Editor, original: string, path: string, cards: ParsedCard[], entries: SyncReportEntry[]): Promise<void> {
+		const label = this.settings.language === 'zh-CN' ? '正在同步到 Anki…' : 'Syncing to Anki…';
+		await withSyncProgress(label, advance => this.syncCards(editor, original, path, cards, entries, advance), cards.length);
+		this.showSynchronizationReport(entries);
+	}
+
+	private async syncCards(destination: Editor | FolderJob, original: string, path: string, cards: ParsedCard[], entries: SyncReportEntry[], advance?: () => void): Promise<void> {
 		const job = 'complete' in destination ? destination : undefined;
+		const complete = job?.complete ?? advance;
 		const lines = original.split(/\r?\n/u);
 		const writes: Array<{ source: ParsedCard; links: Array<{ uid: string; noteId: number; label: string }> }> = [];
 		const anki = this.createAnkiConnect();
@@ -631,7 +639,7 @@ export default class AnkiCardLinkPlugin extends Plugin {
 					targets = await this.syncTargets(source, lines);
 				} catch (error) {
 					entries.push({ status: 'failed', card: describeCard(source), reason: this.getSynchronizationErrorMessage(error) });
-					job?.complete(source, true);
+					complete?.(source, true);
 					return;
 				}
 				const links: Array<{ uid: string; noteId: number; label: string }> = [];
@@ -661,7 +669,7 @@ export default class AnkiCardLinkPlugin extends Plugin {
 					entries.push({ status: 'skipped', card: describeCard(source), reason: 'NO_CLOZES' });
 				}
 				if (changed) writes.push({ source, links });
-				job?.complete(source, failed);
+				complete?.(source, failed);
 			}));
 		}
 		if (writes.length) {
@@ -683,7 +691,6 @@ export default class AnkiCardLinkPlugin extends Plugin {
 			for (const { links } of writes) for (const link of links) this.cardLocations.set(link.uid, path);
 			await this.savePluginData();
 		}
-		if (!job) this.showSynchronizationReport(entries);
 	}
 
 	private showSynchronizationReport(entries: SyncReportEntry[]): void {
@@ -873,8 +880,7 @@ export default class AnkiCardLinkPlugin extends Plugin {
 	private async syncCurrentFeishuFile(file: TFile): Promise<void> {
 		try {
 			const strings = getStrings(this.settings.language);
-			this.showNotice(strings.notices.feishuSyncing);
-			const result = await this.syncFeishuFile(file);
+			const result = await withSyncProgress(strings.notices.feishuSyncing, () => this.syncFeishuFile(file));
 			if (result.shareWarning !== undefined) {
 				this.showNotice(strings.notices.feishuShareWarning(result.shareWarning));
 			}
@@ -894,8 +900,7 @@ export default class AnkiCardLinkPlugin extends Plugin {
 	private async syncCurrentYoudaoFile(file: TFile): Promise<void> {
 		try {
 			const strings = getStrings(this.settings.language);
-			this.showNotice(strings.notices.youdaoSyncing);
-			const result = await this.syncYoudaoFile(file);
+			const result = await withSyncProgress(strings.notices.youdaoSyncing, () => this.syncYoudaoFile(file));
 			let copied = false;
 			try {
 				await navigator.clipboard.writeText(result.shareUrl);

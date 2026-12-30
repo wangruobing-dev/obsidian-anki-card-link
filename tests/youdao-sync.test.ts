@@ -162,7 +162,8 @@ describe('YoudaoSyncService', () => {
 		const api = new FakeYoudaoApi();
 		const host = new FakeHost();
 
-		await service(api, new YoudaoSyncIndex(), host).syncNote('note.md', '![[a.png]]\n![[b.png]]');
+		await service(api, new YoudaoSyncIndex(), host).syncNote('note.md', '![[a.png]]\n![[词语积累#^bf154f]]\n![[b.png]]');
+		expect(api.createdNotes[0]?.markdown).toContain('![[词语积累#^bf154f]]');
 
 		expect(api.uploadedImages.map((image) => image.reference)).toEqual(['a.png', 'b.png']);
 		expect(api.createdNotes[0]?.resources.map((resource) => resource.resourceId)).toEqual(['resource-1', 'resource-2']);

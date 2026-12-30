@@ -33,6 +33,12 @@ Version 1.6.5 adds optional editor review masks and fixes images in reading-mode
 
 Mobile behavior still depends on the installed Anki app and its URI support. `isDesktopOnly: false` is not evidence that every mobile combination has been physically tested.
 
+## Sync progress and embedded notes
+
+Anki shows the processed card count and percentage for a single card, a selection in one file, or a folder. Feishu and Youdao show a spinner while publishing. Feishu batch sync also shows the file count.
+
+When publishing to Feishu or Youdao, note embeds such as `![[Note#^block]]` stay as text. The referenced note's contents are never copied into the publication. Local images still upload in order.
+
 ## Feishu one-way publishing
 
 The command **Sync current note to Feishu** publishes the active editor content to a Feishu Docx document on Windows, macOS, iOS/iPadOS, and Android. It uses Obsidian's cross-platform `requestUrl`, `vault.readBinary`, and browser clipboard APIs; the Feishu path does not use Node.js or Electron.

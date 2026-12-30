@@ -152,6 +152,38 @@
 	overflow-wrap: anywhere;
 }
 
+.anki-card-link-sync-meter {
+	display: block;
+	width: 100%;
+	margin-top: 0.5em;
+	accent-color: var(--interactive-accent);
+}
+
+.anki-card-link-sync-active::before,
+.anki-card-link-feishu-batch-toast::before {
+	content: "";
+	display: inline-block;
+	width: 0.85em;
+	height: 0.85em;
+	margin-inline-end: 0.5em;
+	vertical-align: -0.1em;
+	border: 2px solid currentColor;
+	border-inline-end-color: transparent;
+	border-radius: 50%;
+	animation: anki-card-link-spin 0.8s linear infinite;
+}
+
+@keyframes anki-card-link-spin {
+	to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.anki-card-link-sync-active::before,
+	.anki-card-link-feishu-batch-toast::before {
+		animation: none;
+	}
+}
+
 .anki-card-link-feishu-progress__current {
 	margin-bottom: var(--size-2-2);
 	overflow-wrap: anywhere;
