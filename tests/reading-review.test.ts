@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { buildCardSyntax, DEFAULT_CARD_SYNTAX } from '../src/core/card-syntax';
-import { LOCALIZED_COMMAND_IDS, READING_REVIEW_COMMAND_IDS } from '../src/reading-review/command-ids';
+import { withPaletteVisibility, LOCALIZED_COMMAND_IDS, READING_REVIEW_COMMAND_IDS } from '../src/reading-review/command-ids';
 import { CLOZE_REGION_END, CLOZE_REGION_MARKER, CLOZE_REGION_START } from '../src/core/cloze-region';
 import {
 	buildReadingReviewModel,
@@ -251,6 +251,33 @@ describe('reading review model', () => {
 	it('does not create an empty choice back mask', () => {
 		const model = buildReadingReviewModel('### Question【A】\n- A\n- B', DEFAULT_CARD_SYNTAX);
 		expect(model.masks.filter((mask) => mask.kind === 'back')).toHaveLength(0);
+	});
+
+	it('updates palette visibility without blocking direct calls or bypassing context checks', () => {
+		let visible = true;
+		let available = false;
+		const calls: string[] = [];
+		const open = withPaletteVisibility({ id: 'open-link', name: 'Open', callback: () => calls.push('open') }, () => visible);
+		const review = withPaletteVisibility({
+			id: 'review', name: 'Review',
+			checkCallback: checking => {
+				if (!checking && available) calls.push('review');
+				return available;
+			},
+		}, () => visible);
+		expect(open.checkCallback?.(true)).toBe(true);
+		expect(review.checkCallback?.(true)).toBe(false);
+		visible = false;
+		expect(open.checkCallback?.(true)).toBe(false);
+		expect(review.checkCallback?.(false)).toBe(false);
+		available = true;
+		expect(review.checkCallback?.(true)).toBe(false);
+		expect(calls).toEqual([]);
+		expect(open.checkCallback?.(false)).toBe(true);
+		expect(review.checkCallback?.(false)).toBe(true);
+		expect(calls).toEqual(['open', 'review']);
+		visible = true;
+		expect(review.checkCallback?.(true)).toBe(true);
 	});
 
 	it('keeps localized command IDs unique across language re-registration', () => {

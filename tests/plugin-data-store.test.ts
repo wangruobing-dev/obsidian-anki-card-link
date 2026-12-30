@@ -20,7 +20,7 @@ describe('plugin data migration', () => {
 		expect(data.settings).toMatchObject({ language: 'zh-CN', ankiConnectUrl: 'http://localhost:8765', defaultDeckName: '软考', debugLogging: true });
 		expect(data.cardLocations).toEqual({});
 		expect(data.feishuSync).toEqual({ notes: {}, folders: {} });
-		expect(data.youdaoSync).toEqual({ notes: {}, folders: {} });
+		expect(data.youdaoSync).toBeUndefined();
 		expect(data.settings.singleLineSeparators).toBe('::\n：：');
 		expect(data.settings.vaultDeckName).toBe('');
 		expect(data.settings.multiLineSeparators).toBe('?\n？');
@@ -36,7 +36,7 @@ describe('plugin data migration', () => {
 		expect(data.cardLocations['acl-1234abcd']?.path).toBe('a.md');
 		expect(data.version).toBe(4);
 		expect(data.feishuSync).toEqual({ notes: {}, folders: {} });
-		expect(data.youdaoSync).toEqual({ notes: {}, folders: {} });
+		expect(data.youdaoSync).toBeUndefined();
 	});
 
 	it('loads V3 Feishu bindings without losing V2 data', () => {
@@ -54,7 +54,7 @@ describe('plugin data migration', () => {
 		expect(data.cardLocations['acl-1234abcd']?.path).toBe('a.md');
 		expect(data.feishuSync.notes['a.md']?.documentToken).toBe('doc-a');
 		expect(data.feishuSync.notes['a.md']).toMatchObject({ contentHash: 'hash', shareMode: 'anyone_readable' });
-		expect(data.youdaoSync).toEqual({ notes: {}, folders: {} });
+		expect(data.youdaoSync).toBeUndefined();
 	});
 
 	it('loads V4 Youdao bindings without losing existing data', () => {
@@ -71,23 +71,24 @@ describe('plugin data migration', () => {
 				folders: { Obsidian: { sourceFolderPath: 'Obsidian', folderId: 'folder-obsidian', updatedAt: 3 } },
 			},
 		});
-		expect(data.settings.youdaoApiKey).toBe('key');
+		expect(data.settings).toMatchObject({ youdaoApiKey: 'key' });
 		expect(data.cardLocations['acl-1234abcd']?.path).toBe('a.md');
 		expect(data.feishuSync.notes['a.md']?.documentToken).toBe('doc-a');
-		expect(data.youdaoSync.notes['a.md']).toMatchObject({ fileId: 'youdao-a', shareKey: 'share-a' });
-		expect(data.youdaoSync.folders.Obsidian?.folderId).toBe('folder-obsidian');
+		expect(data.youdaoSync).toMatchObject({ notes: { 'a.md': { fileId: 'youdao-a' } } });
 	});
 
-	it('normalizes a copied Youdao browser cookie header', () => {
-		const data = migratePluginData({
-			version: 4,
-			settings: { youdaoYnNotePc: 'YNOTE-PC=pc; YNOTE_SESS=session; YNOTE_LOGIN=login' },
-			cardLocations: {},
-			feishuSync: {},
-			youdaoSync: {},
-		});
-		expect(data.settings.youdaoYnNotePc).toBe('pc');
-		expect(data.settings.youdaoSessionCookies).toBe('YNOTE_SESS=session; YNOTE_LOGIN=login');
+	it('shows commands by default and preserves distinct hidden IDs across reloads', () => {
+		expect(migratePluginData(null).settings.hiddenCommands).toEqual([]);
+		expect(migratePluginData({ hiddenCommands: {} }).settings.hiddenCommands).toEqual([]);
+		const data = migratePluginData({ version: 4, settings: {
+			hiddenCommands: ['open-link', null, 'open-link', 'block-backlinks', 42],
+		} });
+		expect(migratePluginData(data).settings.hiddenCommands).toEqual(['open-link', 'block-backlinks']);
+	});
+
+	it('omits retired account settings for new users', () => {
+		const data = migratePluginData(null);
+		expect(Object.keys(data.settings).some(key => key.startsWith('youdao'))).toBe(false);
 	});
 
 	it('falls back to tenant-only sharing for an invalid persisted mode', () => {

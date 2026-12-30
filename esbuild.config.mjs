@@ -1,4 +1,5 @@
 import esbuild from 'esbuild';
+import { readFileSync } from 'node:fs';
 import process from 'process';
 import { builtinModules } from 'node:module';
 
@@ -9,9 +10,15 @@ if you want to view the source, please visit the github repository of this plugi
 `;
 
 const prod = process.argv[2] === 'production';
+const quizLicenses = [
+	'Tesseract.js, Tesseract.js-core and Tesseract language data',
+	readFileSync('node_modules/tesseract.js/LICENSE.md', 'utf8'),
+	'fflate',
+	readFileSync('node_modules/fflate/LICENSE', 'utf8'),
+].join('\n');
 
 const context = await esbuild.context({
-	banner: { js: banner },
+	banner: { js: banner + '/*\n' + quizLicenses + '\n*/\n' },
 	entryPoints: ['src/main.ts'],
 	bundle: true,
 	external: [
@@ -33,7 +40,14 @@ const context = await esbuild.context({
 	],
 	format: 'cjs',
 	target: 'es2021',
-	define: { global: 'globalThis' },
+	define: {
+		global: 'globalThis',
+		ACL_OCR_WORKER: JSON.stringify(['tesseract.js-core/tesseract-core-lstm.wasm.js', 'tesseract.js/dist/worker.min.js']
+			.map(path => readFileSync('node_modules/' + path, 'utf8')).join('\n;\n')),
+		ACL_OCR_DATA: JSON.stringify(['chi_sim', 'eng'].map(code => ({
+			code, data: readFileSync(`node_modules/@tesseract.js-data/${code}/4.0.0_best_int/${code}.traineddata.gz`, 'base64'),
+		}))),
+	},
 	logLevel: 'info',
 	sourcemap: prod ? false : 'inline',
 	treeShaking: true,

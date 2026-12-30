@@ -6,8 +6,6 @@
 
 [Feishu one-way publishing guide](docs/feishu-sync.md) | [飞书单向发布指南](docs/feishu-sync.zh-CN.md)
 
-[Youdao Cloud Note publishing guide](docs/youdao-sync.md) | [有道云笔记发布指南](docs/youdao-sync.zh-CN.md)
-
 Anki Card Link is an Obsidian community plugin for portable Obsidian-to-Anki search links, desktop Markdown-to-Anki synchronization, and plugin-owned Anki-to-Obsidian source navigation. It supports Basic, Cloze, and dedicated single-choice/multiple-choice Markdown cards. Version 1.2.0 no longer requires Advanced URI for newly synchronized cards and no longer writes a visible `^acl-xxxxxxxx` block ID.
 
 Version 1.4.0 also adds an optional reading-mode review mask for tagged notes. It hides Basic backs, Cloze answers, choice answer markers, and choice explanations without changing Markdown or synchronized Anki fields.
@@ -20,6 +18,26 @@ Version 1.6.3 adds a configurable vault-name prefix to folder-mapped Anki decks,
 
 Version 1.6.5 adds optional editor review masks and fixes images in reading-mode choice explanations.
 
+## Organize multiple-choice questions
+
+Select questions in editing mode or prepare a PDF, DOCX, TXT or Markdown file. Run **Organize multiple-choice questions** from the command palette. Include referenced local images when selecting an external Markdown file. Convert legacy Word documents to DOCX first. This creates Markdown without connecting to Anki.
+
+**Practice without answers** leaves the answer marker `【】` and explanation label `【解析】` empty. **With answers and explanations** keeps source answers and explanations, requesting only missing fields. All retained questions must have valid answers and explanations in this mode.
+
+Use 2–7 options in A–G order. Mark keys with `Answer: B` and explanations with `Explanation: ...`. A numbered answer key such as `1.B 2.AC` can follow an **Answer key** heading. Bundled English and Simplified Chinese OCR handles scans locally. Check columns, page breaks, tables and formulas manually. Split large PDFs if memory is limited.
+
+Review, edit, split, merge, reorder, remove and reread individual questions. Drag to crop a picture, choose its destination and click **Assign**. Saving resolves tokens such as `⟦img:0⟧` to image references. Source labels appear only in preview. Saving replaces the selection or creates a new note with a numeric suffix on conflict. Closing discards unfinished work.
+
+### Optional cloud AI
+
+Under **Settings → Anki Card Link → Question import · AI settings**, choose a preset or an OpenAI Chat Completions compatible base URL, select an Obsidian secret and enter model IDs. Use a vision-capable model for images. Reselect the secret after changing endpoints.
+
+AI is off by default. When enabled, both modes automatically send unclear questions and relevant images to the provider without per-item prompts. Answer mode also sends questions with missing answers or explanations. Requests and retries may incur charges. Up to three retries follow an initial failure. Invalid credentials and certain configuration errors stop retries early. Complete missing fields manually or retry with another model.
+
+## Feedback and contact
+
+In **Settings → Anki Card Link → Feedback and contact**, [browse GitHub Issues](https://github.com/wangruobing-dev/obsidian-anki-card-link/issues) or [open a new issue](https://github.com/wangruobing-dev/obsidian-anki-card-link/issues/new). For private feedback, email [breeze3306@163.com](mailto:breeze3306@163.com) or copy the address from settings.
+
 ## Platform scope
 
 | Feature | Windows/macOS/Linux | Android | iOS/iPadOS |
@@ -29,15 +47,22 @@ Version 1.6.5 adds optional editor review masks and fixes images in reading-mode
 | Anki → Obsidian source navigation | Supported when this plugin is enabled | Supported when this plugin is enabled | Supported when this plugin is enabled |
 | Reading-mode review masks | Supported | Supported | Supported |
 | Obsidian → Feishu note publishing | Supported | Supported | Supported |
-| Obsidian → Youdao Cloud Note publishing | Supported | Manual Cookie setup is unverified | Manual Cookie setup is unverified |
 
 Mobile behavior still depends on the installed Anki app and its URI support. `isDesktopOnly: false` is not evidence that every mobile combination has been physically tested.
 
+## Block backlinks
+
+In editing mode, click a trailing block ID such as `^5ce391`. Filter by path and select a result to jump to the referencing line. Numbers show line and column. Links and embeds in Markdown bodies, including same-note references, work without Anki.
+
+## Command palette
+
+Expand **Settings → Anki Card Link → Command palette** below the language selector. Each command is enabled by default and appears when applicable. Turn individual commands off to hide them from Ctrl/Cmd + P. Links, block ID clicks and context menus still work. Choices persist across restarts and language changes.
+
 ## Sync progress and embedded notes
 
-Anki shows the processed card count and percentage for a single card, a selection in one file, or a folder. Feishu and Youdao show a spinner while publishing. Feishu batch sync also shows the file count.
+Anki shows the processed card count and percentage for a single card, a selection in one file, or a folder. Feishu shows a spinner while publishing. Feishu batch sync also shows the file count.
 
-When publishing to Feishu or Youdao, note embeds such as `![[Note#^block]]` stay as text. The referenced note's contents are never copied into the publication. Local images still upload in order.
+When publishing to Feishu, note embeds such as `![[Note#^block]]` stay as text. The referenced note's contents are never copied into the publication. Local images still upload in order.
 
 ## Feishu one-way publishing
 
@@ -54,19 +79,6 @@ The command **Sync current note to Feishu** publishes the active editor content 
 - App credentials are stored in plugin `data.json` and sent only to Feishu OpenAPI. The plugin sends no telemetry. Do not share `data.json`.
 
 See the [Feishu setup and permissions guide](docs/feishu-sync.md) before testing the command.
-
-## Youdao Cloud Note publishing
-
-The command **Sync current note to Youdao Cloud Note** creates or updates a published copy of the active Markdown note. The first sync creates an `Obsidian` folder in Youdao Cloud Note, then mirrors the source note's vault-relative folder path below it. A root-level source note is therefore created directly under `Obsidian`.
-
-- Connect through the official Youdao login window, or paste a complete browser Cookie header in the manual fallback. A copied Cookie header is parsed as separate cookies; it is never treated as a single `YNOTE-PC` value.
-- **Test Youdao connection** only reads the account root folder. It does not create a folder, note, image, or public link.
-- A successful sync creates or updates the cloud note, enables its public share link, stores the vault-relative binding locally, and writes that link to the source note's `youdao` property.
-- Local images are uploaded to Youdao Cloud Note. The published note is one-way: manual cloud edits are overwritten by the next sync.
-- The legacy API Key field is retained in settings for compatibility, but current Youdao web synchronization uses the logged-in browser credential and does not send that value.
-- Browser Cookies can expire at any time. When connection testing or syncing reports authentication failure, reconnect or replace the manual Cookie header; no fixed expiry duration or background auto-renewal is assumed.
-
-See the [Youdao Cloud Note publishing guide](docs/youdao-sync.md) for the setup steps and troubleshooting.
 
 ## Desktop requirement
 

@@ -2,6 +2,12 @@ import { AnkiCardLinkError, type AnkiCardLinkSettings } from './types';
 import { DEFAULT_MULTI_LINE_SEPARATORS, DEFAULT_SINGLE_LINE_SEPARATORS } from './core/card-syntax';
 
 export const DEFAULT_SETTINGS: AnkiCardLinkSettings = {
+	quizAI: false,
+	quizEndpoint: 'https://api.openai.com/v1',
+	quizSecret: '',
+	quizModel: '',
+	quizVision: '',
+	hiddenCommands: [],
 	language: 'en',
 	ankiConnectUrl: 'http://127.0.0.1:8765',
 	defaultLinkText: 'Open corresponding Anki card',
@@ -43,10 +49,6 @@ export const DEFAULT_SETTINGS: AnkiCardLinkSettings = {
 	feishuAppSecret: '',
 	feishuRootFolderUrl: '',
 	feishuShareMode: 'tenant_readable',
-	youdaoApiKey: '',
-	youdaoYnNotePc: '',
-	youdaoSessionCookies: '',
-	youdaoSessionUpdatedAt: 0,
 };
 
 export interface FeishuRootFolderConfig {

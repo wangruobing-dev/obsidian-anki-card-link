@@ -1,7 +1,10 @@
+import { QuizModal } from './ui/quiz-modal';
+import { blockBacklinkClicks, showBlockBacklinks } from './ui/block-backlinks';
+import { blockIdAt } from './core/block-backlinks';
 import { AnkiFolderModal } from './ui/anki-folder-modal';
 import type { FolderJob } from './services/anki-folder';
 import { maskNestedClozes } from './reading-review/nested-cloze';
-import { Component, MarkdownRenderer, MarkdownView, Notice, Platform, Plugin, TFile, TFolder, editorInfoField, getAllTags, type Editor, type MarkdownFileInfo } from 'obsidian';
+import { Component, MarkdownRenderer, MarkdownView, Notice, Platform, Plugin, TFile, TFolder, editorInfoField, getAllTags, type Command, type Editor, type MarkdownFileInfo } from 'obsidian';
 import { generateCardUid } from './core/card-identity';
 import { choiceTargets, type SyncTarget } from './services/mixed-choice';
 import { buildCardLink, ensureCardLinks, parseCardLinkLine } from './core/card-link';
@@ -51,9 +54,6 @@ import { FeishuApiService } from './services/feishu-api';
 import { FeishuSyncIndex } from './services/feishu-sync-index';
 import { AppFeishuSyncHost, FeishuSyncService } from './services/feishu-sync';
 import { FeishuBatchSyncTask, type FeishuBatchProgress } from './services/feishu-batch-sync';
-import { YoudaoApiService } from './services/youdao-api';
-import { YoudaoSyncIndex } from './services/youdao-sync-index';
-import { AppYoudaoSyncHost, YoudaoSyncService } from './services/youdao-sync';
 import { DEFAULT_SETTINGS } from './settings';
 import { getLocalizedErrorMessage, getStrings, getSyncReportStrings } from './strings';
 import {
@@ -69,15 +69,13 @@ import { ensureObsidianProperty, ensureObsidianTag } from './core/note-tag';
 import { ReadingReviewControllerRegistry, type ReadingReviewController } from './reading-review/controller';
 import { prepareReadingReview, processReadingReviewSection } from './reading-review/markdown-processor';
 import type { ReadingReviewMaskKind } from './reading-review/mask-model';
-import { LOCALIZED_COMMAND_IDS } from './reading-review/command-ids';
+import { withPaletteVisibility, LOCALIZED_COMMAND_IDS } from './reading-review/command-ids';
 import { withSyncProgress } from './ui/sync-progress';
 import { showSyncReport, type SyncReportEntry } from './ui/sync-report-notice';
 import { showFeishuLinkNotice } from './ui/feishu-link-notice';
 import { FeishuFilePickerModal } from './ui/feishu-file-picker-modal';
 import { FeishuBatchProgressModal } from './ui/feishu-batch-progress-modal';
 import { FeishuBatchProgressToast } from './ui/feishu-batch-progress-toast';
-import { YoudaoLoginModal } from './ui/youdao-login-modal';
-import { normalizeYoudaoCredentialInput } from './services/youdao-auth';
 import { EditorView } from '@codemirror/view';
 import { clearEditorReview, createEditorReviewExtension, toggleEditorReview } from './reading-review/editor-mask';
 
@@ -86,13 +84,12 @@ export default class AnkiCardLinkPlugin extends Plugin {
 	private cardLocations = new CardLocationIndex();
 	private feishuSyncIndex = new FeishuSyncIndex();
 	private feishuApi?: FeishuApiService;
-	private youdaoSyncIndex = new YoudaoSyncIndex();
-	private youdaoApi?: YoudaoApiService;
+	private legacySyncData?: unknown;
 	private folderModal?: AnkiFolderModal;
 	private feishuBatchTask?: FeishuBatchSyncTask<TFile>;
 	private feishuBatchProgressModal?: FeishuBatchProgressModal;
 	private feishuBatchProgressToast?: FeishuBatchProgressToast;
-	private localizedCommandsRegistered = false;
+
 	private layoutReady = false;
 	private pendingOpenSource?: OpenObsidianSourceParams;
 	private openingSource = false;
@@ -136,16 +133,14 @@ export default class AnkiCardLinkPlugin extends Plugin {
 			const newPath = file.path.replaceAll('\\', '/');
 			const cardChanged = this.cardLocations.renamePath(oldPath, newPath) > 0;
 			const feishuChanged = this.feishuSyncIndex.renamePathPrefix(oldPath, newPath) > 0;
-			const youdaoChanged = this.youdaoSyncIndex.renamePathPrefix(oldPath, newPath) > 0;
-			if (cardChanged || feishuChanged || youdaoChanged) {
+			if (cardChanged || feishuChanged) {
 				void this.savePluginData();
 			}
 		}));
 		this.registerEvent(this.app.vault.on('delete', (file) => {
 			const cardChanged = this.cardLocations.removePath(file.path) > 0;
 			const feishuChanged = this.feishuSyncIndex.removePath(file.path) > 0;
-			const youdaoChanged = this.youdaoSyncIndex.removePath(file.path) > 0;
-			if (cardChanged || feishuChanged || youdaoChanged) {
+			if (cardChanged || feishuChanged) {
 				void this.savePluginData();
 			}
 		}));
@@ -167,10 +162,6 @@ export default class AnkiCardLinkPlugin extends Plugin {
 				.setIcon('upload')
 				.onClick(() => void this.syncCurrentFeishuFile(file)));
 			menu.addItem((item) => item
-				.setTitle(strings.commands.syncCurrentNoteToYoudao)
-				.setIcon('upload-cloud')
-				.onClick(() => void this.syncCurrentYoudaoFile(file)));
-			menu.addItem((item) => item
 				.setTitle(strings.commands.syncMultipleNotesToFeishu)
 				.setIcon('files')
 				.onClick(() => this.openFeishuBatchSync()));
@@ -183,6 +174,8 @@ export default class AnkiCardLinkPlugin extends Plugin {
 				.onClick(() => void this.chooseAnkiNotes(markdown)));
 		}));
 
+		this.registerEditorExtension(blockBacklinkClicks((file, id) =>
+			showBlockBacklinks(this.app, file, id, getStrings(this.settings.language).backlinks)));
 		this.registerEditorExtension(createEditorReviewExtension(
 			() => buildCardSyntax(this.settings),
 			(mask, element, view) => {
@@ -219,28 +212,58 @@ export default class AnkiCardLinkPlugin extends Plugin {
 		this.debug('Plugin loaded.');
 	}
 
+	readonly paletteCommands = new Map<string, string>();
+
+	private addPaletteCommand(command: Command): void {
+		const { id, name } = command;
+		this.paletteCommands.set(id, name);
+		this.addCommand(withPaletteVisibility(command, () => !this.settings.hiddenCommands.includes(id)));
+	}
+
 	private registerLocalizedCommands(): void {
 		const strings = getStrings(this.settings.language);
-		if (this.localizedCommandsRegistered) {
+		if (this.paletteCommands.size) {
 			for (const id of LOCALIZED_COMMAND_IDS) {
 				this.removeCommand(id);
 			}
 		}
-		this.addCommand({ id: 'insert-link', name: strings.commands.insertLink, editorCallback: (editor: Editor) => new InsertLinkModal(this.app, this, editor).open() });
-		this.addCommand({ id: 'open-link', name: strings.commands.openLink, callback: () => new OpenLinkModal(this.app, this).open() });
-		this.addCommand({
+		this.addPaletteCommand({
+			id: 'organize-quiz',
+			name: this.settings.language === 'zh-CN' ? '整理为选择题' : 'Organize multiple-choice questions',
+			callback: () => new QuizModal(this.app, this.settings, this.app.workspace.getActiveViewOfType(MarkdownView)).open(),
+		});
+		this.addPaletteCommand({
+			id: 'block-backlinks',
+			name: strings.backlinks.command,
+			editorCallback: (editor, context) => {
+				const id = blockIdAt(editor.getLine(editor.getCursor().line));
+				if (context.file && id) showBlockBacklinks(this.app, context.file, id, strings.backlinks);
+				else new Notice(strings.backlinks.missing);
+			},
+		});
+		this.addPaletteCommand({
+			id: 'insert-link',
+			name: strings.commands.insertLink,
+			editorCallback: editor => new InsertLinkModal(this.app, this, editor).open(),
+		});
+		this.addPaletteCommand({
+			id: 'open-link',
+			name: strings.commands.openLink,
+			callback: () => new OpenLinkModal(this.app, this).open(),
+		});
+		this.addPaletteCommand({
 			id: 'delete-current-anki-note',
 			name: strings.commands.deleteCurrent,
 			editorCallback: (editor, context) => void this.chooseAnkiNotes([], { editor, context, cursor: editor.getCursor().line }),
 		});
-		this.addCommand({
+		this.addPaletteCommand({
 			id: 'delete-anki-notes-in-file',
 			name: strings.commands.deleteFile,
 			editorCallback: (editor, context) => void this.chooseAnkiNotes([], { editor, context }),
 		});
-		this.addCommand({ id: 'sync-current-card', name: strings.commands.syncCurrentCard, editorCallback: (editor, context) => void this.syncCurrentCard(editor, context) });
-		this.addCommand({ id: 'sync-current-file', name: strings.commands.syncCurrentFile, editorCallback: (editor, context) => this.syncCurrentFile(editor, context) });
-		this.addCommand({
+		this.addPaletteCommand({ id: 'sync-current-card', name: strings.commands.syncCurrentCard, editorCallback: (editor, context) => void this.syncCurrentCard(editor, context) });
+		this.addPaletteCommand({ id: 'sync-current-file', name: strings.commands.syncCurrentFile, editorCallback: (editor, context) => this.syncCurrentFile(editor, context) });
+		this.addPaletteCommand({
 			id: 'sync-current-note-to-feishu',
 			name: strings.commands.syncCurrentNoteToFeishu,
 			checkCallback: (checking) => {
@@ -252,27 +275,15 @@ export default class AnkiCardLinkPlugin extends Plugin {
 				return available;
 			},
 		});
-		this.addCommand({
-			id: 'sync-current-note-to-youdao',
-			name: strings.commands.syncCurrentNoteToYoudao,
-			checkCallback: (checking) => {
-				const view = this.app.workspace.getActiveViewOfType(MarkdownView);
-				const available = view?.file !== null && view?.file !== undefined && view.file.extension === 'md';
-				if (!checking && available && view !== null && view !== undefined && view.file !== null) {
-					void this.syncCurrentNoteToYoudao(view);
-				}
-				return available;
-			},
-		});
-		this.addCommand({
+		this.addPaletteCommand({
 			id: 'sync-multiple-notes-to-feishu',
 			name: strings.commands.syncMultipleNotesToFeishu,
 			callback: () => this.openFeishuBatchSync(),
 		});
-		this.addCommand({ id: 'cloze-next-number', name: strings.commands.clozeNextNumber, editorCallback: (editor) => this.insertCloze(editor, 'next') });
-		this.addCommand({ id: 'cloze-current-number', name: strings.commands.clozeCurrentNumber, editorCallback: (editor) => this.insertCloze(editor, 'current') });
-		this.addCommand({ id: 'insert-cloze-region', name: strings.commands.insertClozeRegion, editorCallback: (editor) => this.insertClozeRegion(editor) });
-		this.addCommand({
+		this.addPaletteCommand({ id: 'cloze-next-number', name: strings.commands.clozeNextNumber, editorCallback: (editor) => this.insertCloze(editor, 'next') });
+		this.addPaletteCommand({ id: 'cloze-current-number', name: strings.commands.clozeCurrentNumber, editorCallback: (editor) => this.insertCloze(editor, 'current') });
+		this.addPaletteCommand({ id: 'insert-cloze-region', name: strings.commands.insertClozeRegion, editorCallback: (editor) => this.insertClozeRegion(editor) });
+		this.addPaletteCommand({
 			id: 'toggle-editor-review',
 			name: strings.commands.toggleEditorReview,
 			editorCallback: (_editor, context) => {
@@ -283,7 +294,7 @@ export default class AnkiCardLinkPlugin extends Plugin {
 				view.dispatch({ effects: toggleEditorReview.of(null) });
 			},
 		});
-		this.addCommand({
+		this.addPaletteCommand({
 			id: 'export-pdf',
 			name: strings.commands.exportPdf,
 			checkCallback: (checking) => {
@@ -295,7 +306,7 @@ export default class AnkiCardLinkPlugin extends Plugin {
 				return available;
 			},
 		});
-		this.addCommand({
+		this.addPaletteCommand({
 			id: 'export-word',
 			name: strings.commands.exportWord,
 			checkCallback: (checking) => {
@@ -311,7 +322,6 @@ export default class AnkiCardLinkPlugin extends Plugin {
 		this.addReadingReviewCommand('toggle-all-reading-clozes', strings.commands.toggleAllReadingClozes, 'cloze', true);
 		this.addReadingReviewCommand('reveal-next-reading-back', strings.commands.revealNextReadingBack, 'back', false);
 		this.addReadingReviewCommand('toggle-all-reading-backs', strings.commands.toggleAllReadingBacks, 'back', true);
-		this.localizedCommandsRegistered = true;
 	}
 
 	async openSearch(type: SearchType, value: string): Promise<boolean> {
@@ -330,21 +340,11 @@ export default class AnkiCardLinkPlugin extends Plugin {
 	}
 
 	async updateSettings(changes: Partial<AnkiCardLinkSettings>): Promise<void> {
-		const updatedSettings: Partial<AnkiCardLinkSettings> = { ...changes };
 		const refreshReadingReview = changes.readingReviewEnabled !== undefined
 			|| changes.readingReviewEdgeTapEnabled !== undefined;
-		if (changes.youdaoYnNotePc !== undefined) {
-			const credentials = normalizeYoudaoCredentialInput(changes.youdaoYnNotePc);
-			updatedSettings.youdaoYnNotePc = credentials.ynotePc;
-			updatedSettings.youdaoSessionCookies = credentials.sessionCookies;
-			updatedSettings.youdaoSessionUpdatedAt = 0;
-		}
-		this.settings = { ...this.settings, ...updatedSettings };
+		this.settings = { ...this.settings, ...changes };
 		if (changes.feishuAppId !== undefined || changes.feishuAppSecret !== undefined) {
 			this.feishuApi = undefined;
-		}
-		if (changes.youdaoApiKey !== undefined || changes.youdaoYnNotePc !== undefined) {
-			this.youdaoApi = undefined;
 		}
 		if (changes.feishuRootFolderUrl !== undefined) {
 			this.feishuSyncIndex.invalidateFolderPrefix('');
@@ -419,31 +419,6 @@ export default class AnkiCardLinkPlugin extends Plugin {
 			index: this.feishuSyncIndex,
 			api: this.getFeishuApi(),
 		}).testConnection();
-	}
-
-	async testYoudaoConnection(): Promise<void> {
-		await new YoudaoSyncService({
-			host: new AppYoudaoSyncHost(this.app),
-			settings: this.settings,
-			index: this.youdaoSyncIndex,
-			api: this.getYoudaoApi(),
-		}).testConnection();
-	}
-
-	openYoudaoLogin(onConnected?: () => void): void {
-		const strings = getStrings(this.settings.language);
-		if (!Platform.isDesktopApp) {
-			this.showNotice(strings.notices.youdaoLoginDesktopOnly);
-			return;
-		}
-		new YoudaoLoginModal(this.app, this.settings.language, async (cookieHeader) => {
-			await this.updateSettings({ youdaoYnNotePc: cookieHeader });
-			onConnected?.();
-		}).open();
-	}
-
-	async disconnectYoudao(): Promise<void> {
-		await this.updateSettings({ youdaoYnNotePc: '' });
 	}
 
 	showNotice(message: string): void {
@@ -870,13 +845,6 @@ export default class AnkiCardLinkPlugin extends Plugin {
 		await this.syncCurrentFeishuFile(view.file);
 	}
 
-	private async syncCurrentNoteToYoudao(view: MarkdownView): Promise<void> {
-		if (view.file === null) {
-			return;
-		}
-		await this.syncCurrentYoudaoFile(view.file);
-	}
-
 	private async syncCurrentFeishuFile(file: TFile): Promise<void> {
 		try {
 			const strings = getStrings(this.settings.language);
@@ -892,25 +860,6 @@ export default class AnkiCardLinkPlugin extends Plugin {
 				this.debug('Feishu link clipboard failed.', error);
 			}
 			showFeishuLinkNotice(result.status, result.shareUrl, copied, strings.notices.feishuLinkNotice);
-		} catch (error) {
-			this.handleError(error);
-		}
-	}
-
-	private async syncCurrentYoudaoFile(file: TFile): Promise<void> {
-		try {
-			const strings = getStrings(this.settings.language);
-			const result = await withSyncProgress(strings.notices.youdaoSyncing, () => this.syncYoudaoFile(file));
-			let copied = false;
-			try {
-				await navigator.clipboard.writeText(result.shareUrl);
-				copied = true;
-			} catch (error) {
-				this.debug('Youdao link clipboard failed.', error);
-			}
-			this.showNotice(copied
-				? strings.notices.youdaoSyncResult(result.status)
-				: strings.notices.youdaoClipboardFailed);
 		} catch (error) {
 			this.handleError(error);
 		}
@@ -1007,31 +956,13 @@ export default class AnkiCardLinkPlugin extends Plugin {
 		return result;
 	}
 
-	private async syncYoudaoFile(file: TFile) {
-		const source = await this.app.vault.read(file);
-		const result = await new YoudaoSyncService({
-			host: new AppYoudaoSyncHost(this.app),
-			settings: this.settings,
-			index: this.youdaoSyncIndex,
-			api: this.getYoudaoApi(),
-		}).syncNote(file.path, source);
-		await this.savePluginData();
-		try {
-			await this.app.vault.process(file, (current) => ensureObsidianProperty(current, 'youdao', result.shareUrl));
-		} catch (error) {
-			this.showNotice(getStrings(this.settings.language).notices.youdaoPropertyWriteFailed);
-			this.debug('Youdao property write failed.', error);
-		}
-		return result;
-	}
-
 	private addReadingReviewCommand(
 		id: string,
 		name: string,
 		kind: ReadingReviewMaskKind,
 		toggleAll: boolean,
 	): void {
-		this.addCommand({
+		this.addPaletteCommand({
 			id,
 			name,
 			checkCallback: (checking) => {
@@ -1107,7 +1038,7 @@ export default class AnkiCardLinkPlugin extends Plugin {
 			this.settings = data.settings;
 			this.cardLocations = new CardLocationIndex(data.cardLocations);
 			this.feishuSyncIndex = new FeishuSyncIndex(data.feishuSync);
-			this.youdaoSyncIndex = new YoudaoSyncIndex(data.youdaoSync);
+			this.legacySyncData = data.youdaoSync;
 		} catch (error) {
 			throw new AnkiCardLinkError('PLUGIN_DATA_MIGRATION_FAILED', 'Plugin data could not be migrated to version 4.', { cause: error });
 		}
@@ -1119,7 +1050,7 @@ export default class AnkiCardLinkPlugin extends Plugin {
 			settings: this.settings,
 			cardLocations: this.cardLocations.toJSON(),
 			feishuSync: this.feishuSyncIndex.toJSON(),
-			youdaoSync: this.youdaoSyncIndex.toJSON(),
+			youdaoSync: this.legacySyncData,
 		};
 		await this.saveData(data);
 	}
@@ -1127,16 +1058,6 @@ export default class AnkiCardLinkPlugin extends Plugin {
 	private getFeishuApi(): FeishuApiService {
 		this.feishuApi ??= new FeishuApiService({ appId: this.settings.feishuAppId, appSecret: this.settings.feishuAppSecret });
 		return this.feishuApi;
-	}
-
-	private getYoudaoApi(): YoudaoApiService {
-		this.youdaoApi ??= new YoudaoApiService({
-			settings: this.settings,
-			onSessionChanged: () => {
-				void this.savePluginData();
-			},
-		});
-		return this.youdaoApi;
 	}
 
 	private async copyQuery(query: string): Promise<void> {

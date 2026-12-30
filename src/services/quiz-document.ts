@@ -1,0 +1,280 @@
+import { unzipSync } from 'fflate';
+import { loadPdfJs, type App } from 'obsidian';
+import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
+import { createWorker, OEM, PSM, type Worker } from 'tesseract.js';
+import { parseQuizPages, type QuizItem } from '../core/quiz-import';
+
+declare const ACL_OCR_WORKER: string;
+declare const ACL_OCR_DATA: { code: string; data: string }[];
+
+// Tesseract.js 6 accepts embedded data when loading, but its initializer
+// uses the data bytes as filenames unless it receives just the language IDs.
+const languageIds = `self.addEventListener('message', ({data}) => {
+	if (data.action === 'initialize' && Array.isArray(data.payload.langs)) {
+		data.payload.langs = data.payload.langs.map(lang => lang.code || lang);
+	}
+});\n`;
+
+export interface QuizImage {
+	url: string;
+	link?: string;
+}
+
+export function decodeImage(url: string): ArrayBuffer {
+	const base64 = url.slice(url.indexOf(',') + 1);
+	return Uint8Array.from(atob(base64), c => c.charCodeAt(0)).buffer;
+}
+
+export function dataUrl(bytes: Uint8Array, type: string): string {
+	let result = '';
+	for (let i = 0; i < bytes.length; i += 16384) result += String.fromCharCode(...bytes.subarray(i, i + 16384));
+	return 'data:image/' + type + ';base64,' + btoa(result);
+}
+
+const mime = (path: string) => path.split('.').pop()?.toLowerCase().replace(/^jpg$/u, 'jpeg') ?? '';
+const supported = /^(?:jpeg|png|gif|webp|bmp)$/u;
+
+export function readDocx(bytes: Uint8Array, add: (url: string) => string): string {
+	let size = 0;
+	const files = unzipSync(bytes, { filter: file => {
+		if (!/^word\/(?:document\.xml|_rels\/document\.xml\.rels|media\/[^/]+)$/u.test(file.name)) return false;
+		size += file.originalSize;
+		if (size > 128 * 1024 * 1024) throw Error('DOCX > 128 MB');
+		return true;
+	} });
+	const xml = (name: string) => {
+		const value = new TextDecoder().decode(files['word/' + name]);
+		if (/<!DOCTYPE/iu.test(value)) throw Error('Invalid XML');
+		return new DOMParser().parseFromString(value, 'application/xml');
+	};
+	const media = new Map<string, string>();
+	for (const rel of Array.from(xml('_rels/document.xml.rels').getElementsByTagNameNS('*', 'Relationship'))) {
+		const path = rel.getAttribute('Target') ?? '';
+		if (path.startsWith('media/')) media.set(rel.getAttribute('Id') ?? '', path);
+	}
+	const doc = xml('document.xml');
+	const lines: string[] = [];
+	for (const paragraph of Array.from(doc.getElementsByTagNameNS('*', 'p'))) {
+		let line = '';
+		for (const el of Array.from(paragraph.getElementsByTagName('*'))) {
+			if (el.localName === 't') line += el.textContent;
+			if (el.localName === 'br') line += '\n';
+			if (el.localName === 'tab') line += ' ';
+			if (el.localName !== 'blip' && el.localName !== 'imagedata') continue;
+			const id = el.getAttribute('r:embed') ?? el.getAttribute('r:id') ?? '';
+			const path = media.get(id) ?? '';
+			const image = files['word/' + path];
+			if (!image || !supported.test(mime(path))) throw Error('Unsupported DOCX image: ' + path);
+			line += ' ' + add(dataUrl(image, mime(path))) + ' ';
+		}
+		lines.push(line);
+	}
+	return lines.join('\n');
+}
+
+export function cropImage(source: HTMLImageElement | HTMLCanvasElement, x: number, y: number, w: number, h: number): string {
+	const canvas = createEl('canvas');
+	canvas.width = Math.max(1, Math.round(w));
+	canvas.height = Math.max(1, Math.round(h));
+	const context = canvas.getContext('2d');
+	if (!context) throw Error('Canvas unavailable');
+	context.drawImage(source, x, y, w, h, 0, 0, canvas.width, canvas.height);
+	return canvas.toDataURL('image/png');
+}
+
+interface Row { x: number; top: number; bottom: number; text: string; weak?: boolean }
+
+async function textRows(page: PDFPageProxy, scale: number): Promise<Row[]> {
+	const viewport = page.getViewport({ scale });
+	const content = await page.getTextContent();
+	const rows: Row[] = [];
+	for (const part of content.items) {
+		if (!('str' in part) || !part.str.trim()) continue;
+		const point = viewport.convertToViewportPoint(Number(part.transform[4]), Number(part.transform[5]));
+		const x = Number(point[0]), y = Number(point[1]);
+		if (!Number.isFinite(x + y)) continue;
+		const height = Math.max(5, part.height * scale);
+		rows.push({ x, top: y - height, bottom: y + 2, text: part.str });
+	}
+	rows.sort((a, b) => a.bottom - b.bottom);
+	const grouped: Row[][] = [];
+	for (const row of rows) {
+		const last = grouped.at(-1);
+		if (last && Math.abs(row.bottom - (last[0]?.bottom ?? 0)) < 6) last.push(row);
+		else grouped.push([row]);
+	}
+	return grouped.flatMap(group => {
+		group.sort((a, b) => a.x - b.x);
+		const first = group[0];
+		if (!first) return [];
+		let text = '';
+		for (const row of group) {
+			if (/^[A-G][.、．)]/u.test(row.text)) text += ' ';
+			text += row.text;
+		}
+		return [{ ...first, text, top: Math.min(...group.map(row => row.top)) }];
+	});
+}
+
+// Preserve non-text bands (diagrams, tables and formulas) in reading order.
+function pageText(canvas: HTMLCanvasElement, rows: Row[], add: (url: string) => string): string {
+	const ctx = canvas.getContext('2d');
+	if (!ctx) throw Error('Canvas unavailable');
+	const result: string[] = [];
+	let cursor = 0;
+	for (const row of [...rows, { top: canvas.height, bottom: canvas.height, text: '' }]) {
+		const end = Math.min(canvas.height, Math.floor(row.top) - 2);
+		if (end - cursor > 32) {
+			const pixels = ctx.getImageData(0, cursor, canvas.width, end - cursor).data;
+			let left = canvas.width, right = 0, top = end, bottom = 0, count = 0;
+			for (let i = 0; i < pixels.length; i += 12) {
+				if ((pixels[i] ?? 255) > 180 || !pixels[i + 3]) continue;
+				const x = (i / 4) % canvas.width, y = cursor + Math.floor(i / 4 / canvas.width);
+				left = Math.min(left, x);
+				right = Math.max(right, x);
+				top = Math.min(top, y);
+				bottom = Math.max(bottom, y);
+				count++;
+			}
+			if (count > 90 && bottom - top > 20) result.push(add(cropImage(canvas, left - 4, top - 4, right - left + 9, bottom - top + 9)));
+		}
+		if (row.text.trim()) result.push(row.text.trim());
+		cursor = Math.max(cursor, Math.ceil(row.bottom) + 2);
+	}
+	return result.join('\n');
+}
+
+function pdfApi(value: unknown): value is { getDocument: (args: { data: Uint8Array; isEvalSupported: false }) => { promise: Promise<PDFDocumentProxy> } } {
+	return !!value && typeof value === 'object' && 'getDocument' in value && typeof value.getDocument === 'function';
+}
+
+export class QuizDocument {
+	readonly images: QuizImage[] = [];
+	readonly pages: string[] = [];
+	private worker?: Worker;
+	private workerUrl?: string;
+	private closed = false;
+
+	add(url: string, link?: string): string {
+		return '⟦img:' + (this.images.push({ url, link }) - 1) + '⟧';
+	}
+
+	async markdown(app: App, source: string, path: string, attachments: File[] = []): Promise<string> {
+		let text = source;
+		for (const match of source.matchAll(/!\[\[([^\]|]+)(?:\|[^\]]*)?\]\]|!\[[^\]]*\]\(([^)]+)\)/gu)) {
+			const name = match[1] ?? match[2] ?? '';
+			if (!supported.test(mime(name)) || name.includes('://')) continue;
+			let decoded = name;
+			try { decoded = decodeURI(name); } catch { continue; }
+			// External Markdown must never cause a vault image to be sent to a model.
+			if (!path) {
+				const attached = attachments.find(v => v.name === decoded.split('/').pop());
+				if (attached) text = text.replace(match[0], this.add(dataUrl(new Uint8Array(await attached.arrayBuffer()), mime(name))));
+				continue;
+			}
+			const file = app.metadataCache.getFirstLinkpathDest(decoded, path);
+			if (!file) continue;
+			const data = await app.vault.readBinary(file);
+			text = text.replace(match[0], this.add(dataUrl(new Uint8Array(data), mime(name)), match[0]));
+		}
+		return text;
+	}
+
+	async recognize(url: string): Promise<Row[]> {
+		if (!this.worker) {
+			this.workerUrl = URL.createObjectURL(new Blob([languageIds, ACL_OCR_WORKER], { type: 'application/javascript' }));
+			const languages = ACL_OCR_DATA.map(lang => ({ code: lang.code, data: new Uint8Array(decodeImage(lang.data)) }));
+			this.worker = await createWorker(languages, OEM.LSTM_ONLY, {
+				workerPath: this.workerUrl, workerBlobURL: false, cacheMethod: 'none',
+				errorHandler: () => undefined,
+			});
+			if (this.closed) {
+				this.close();
+				throw Error('OCR cancelled');
+			}
+			await this.worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO });
+		}
+		const { data } = await this.worker.recognize(url, {}, { blocks: true });
+		return (data.blocks ?? []).flatMap(block => block.paragraphs.flatMap(p => p.lines.map(line => ({
+			x: line.bbox.x0, top: line.bbox.y0, bottom: line.bbox.y1, weak: line.confidence < 60,
+			text: line.text.trim().replace(/(\p{Script=Han}) +(?=\p{Script=Han})/gu, '$1'),
+		}))));
+	}
+
+	async pdf(bytes: Uint8Array, answers: boolean, progress: (message: string) => void): Promise<QuizItem[]> {
+		const api: unknown = await loadPdfJs();
+		if (!pdfApi(api)) throw Error('PDF.js unavailable');
+		const pdf = await api.getDocument({ data: bytes, isEvalSupported: false }).promise;
+		const texts: string[] = [];
+		const positions: Row[][] = [];
+		try {
+			for (let i = 1; i <= pdf.numPages; i++) {
+				progress('PDF ' + i + ' / ' + pdf.numPages);
+				const page = await pdf.getPage(i);
+				const base = page.getViewport({ scale: 1 });
+				const scale = Math.min(3, 2200 / Math.max(base.width, base.height));
+				const viewport = page.getViewport({ scale });
+				const canvas = createEl('canvas');
+				canvas.width = Math.ceil(viewport.width);
+				canvas.height = Math.ceil(viewport.height);
+				const canvasContext = canvas.getContext('2d', { willReadFrequently: true });
+				if (!canvasContext) throw Error('Canvas unavailable');
+				await page.render({ canvasContext, viewport }).promise;
+				const url = canvas.toDataURL('image/jpeg', 0.88);
+				this.pages.push(url);
+				let rows = await textRows(page, scale);
+				if (rows.map(r => r.text).join('').trim().length < 12) {
+					progress('OCR ' + i + ' / ' + pdf.numPages);
+					try {
+						rows = await this.recognize(url);
+					} catch (error) {
+						if (this.closed) throw error;
+						rows = [];
+					}
+				}
+				texts.push(pageText(canvas, rows, value => this.add(value)));
+				positions.push(rows);
+				page.cleanup();
+				canvas.width = canvas.height = 0;
+			}
+			const items = parseQuizPages(texts, answers);
+			for (const item of items) {
+				const page = item.page ?? 0;
+				const rows = positions[page] ?? [];
+				// Never send an unsegmented PDF page to a cloud model.
+				if (!rows.length) {
+					item.manualOnly = true;
+					item.review = true;
+					continue;
+				}
+				const lines = item.source.split('\n');
+				const matched = rows.filter(row => lines.includes(row.text.trim()));
+				item.review ||= matched.some(row => row.weak);
+				if (!item.review || matched.length < 2) continue;
+				const top = matched[0]?.top ?? 0;
+				const bottom = matched.at(-1)?.bottom ?? 0;
+				if (bottom <= top || !rows.filter(r => r.top >= top && r.bottom <= bottom).every(r => matched.includes(r))) continue;
+				const image = createEl('img');
+				image.src = this.pages[page] ?? '';
+				await image.decode();
+				item.region = cropImage(image, 0, Math.floor(top), image.naturalWidth, Math.ceil(bottom - top));
+			}
+			return items;
+		} finally {
+			this.releaseWorker();
+			await pdf.destroy();
+		}
+	}
+
+	close(): void {
+		this.closed = true;
+		this.releaseWorker();
+	}
+
+	private releaseWorker(): void {
+		if (this.worker) void this.worker.terminate();
+		if (this.workerUrl) URL.revokeObjectURL(this.workerUrl);
+		this.worker = undefined;
+		this.workerUrl = undefined;
+	}
+}
