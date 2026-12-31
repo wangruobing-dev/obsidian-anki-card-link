@@ -1,5 +1,5 @@
 import esbuild from 'esbuild';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import process from 'process';
 import { builtinModules } from 'node:module';
 
@@ -10,7 +10,10 @@ if you want to view the source, please visit the github repository of this plugi
 `;
 
 const prod = process.argv[2] === 'production';
+const cmapDir = 'node_modules/pdfjs-dist/cmaps/';
 const quizLicenses = [
+	'PDF.js CMaps',
+	readFileSync(cmapDir + 'LICENSE', 'utf8'),
 	'Tesseract.js, Tesseract.js-core and Tesseract language data',
 	readFileSync('node_modules/tesseract.js/LICENSE.md', 'utf8'),
 	'fflate',
@@ -42,6 +45,9 @@ const context = await esbuild.context({
 	target: 'es2021',
 	define: {
 		global: 'globalThis',
+		ACL_PDF_CMAPS: JSON.stringify(Object.fromEntries(readdirSync(cmapDir)
+			.filter(name => name.endsWith('.bcmap'))
+			.map(name => [name.slice(0, -6), readFileSync(cmapDir + name, 'base64')]))),
 		ACL_OCR_WORKER: JSON.stringify(['tesseract.js-core/tesseract-core-lstm.wasm.js', 'tesseract.js/dist/worker.min.js']
 			.map(path => readFileSync('node_modules/' + path, 'utf8')).join('\n;\n')),
 		ACL_OCR_DATA: JSON.stringify(['chi_sim', 'eng'].map(code => ({

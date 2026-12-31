@@ -1,5 +1,4 @@
 import {
-	SecretComponent,
 	Notice,
 	Platform,
 	PluginSettingTab,
@@ -11,6 +10,7 @@ import { AnkiConnectService } from '../services/anki-connect';
 import { normalizeAnkiConnectUrl } from '../settings';
 import { getStrings } from '../strings';
 import { FEISHU_SHARE_MODES, SEARCH_TYPES, type Language, type SearchType } from '../types';
+import { renderVendorPanel } from './quiz-vendors-panel';
 import type AnkiCardLinkPlugin from '../main';
 
 const DEFAULT_ANKI_CONNECT_URL = 'http://127.0.0.1:8765';
@@ -283,41 +283,25 @@ export class AnkiCardLinkSettingTab extends PluginSettingTab {
 		const section = this.containerEl.createEl('details', { cls: 'acl-command-palette' });
 		section.createEl('summary', { text: zh ? '选择题整理 · AI 设置' : 'Question import · AI settings' });
 		new Setting(section).setName(zh ? '启用云端 AI' : 'Enable cloud AI')
-			.setDesc(zh ? '识别异常时会自动发送题目和相关图片，包括无答案模式。有答案模式还会补答。重试可能产生额外费用。' :
-				'Recognition errors automatically send question text and related images, even without answers. Answer generation and retries may incur charges.')
+			.setDesc(zh ? '智能识别发送需处理的题目及图片，全程 AI 发送整个文档或选区。调用和重试可能收费。' :
+				'Smart sends questions needing help. Full AI sends the entire document or selection. Requests and retries may incur charges.')
 			.addToggle(toggle => toggle.setValue(prefs.quizAI).onChange(value => this.plugin.updateSettings({ quizAI: value })));
-		const presets = new Map([
-			['https://api.openai.com/v1', 'OpenAI'],
-			['https://api.deepseek.com', 'DeepSeek'],
-			['https://dashscope.aliyuncs.com/compatible-mode/v1', zh ? '阿里云百炼（北京）' : 'Alibaba Cloud (Beijing)'],
-			['https://api.siliconflow.cn/v1', zh ? '硅基流动' : 'SiliconFlow'],
-		]);
-		const changeEndpoint = (quizEndpoint: string) => {
-			if (quizEndpoint === this.plugin.settings.quizEndpoint) return;
-			secret.setValue('');
-			void this.plugin.updateSettings({ quizEndpoint, quizSecret: '' });
-		};
-		const provider = new Setting(section).setName(zh ? '服务商' : 'Provider');
-		const endpoint = new Setting(section).setName(zh ? '兼容 OpenAI 的 API 地址' : 'OpenAI-compatible base URL');
-		const key = new Setting(section).setName(zh ? 'API 密钥（Obsidian 密钥库）' : 'API key (Obsidian secrets)');
-		const secret = new SecretComponent(this.app, key.controlEl).setValue(prefs.quizSecret)
-			.onChange(quizSecret => this.plugin.updateSettings({ quizSecret }));
-		endpoint.addText(input => {
-			input.setValue(prefs.quizEndpoint).setDisabled(presets.has(prefs.quizEndpoint)).onChange(value => changeEndpoint(value.trim()));
-			provider.addDropdown(drop => {
-				for (const [url, label] of presets) drop.addOption(url, label);
-				drop.addOption('', zh ? '自定义' : 'Custom').setValue(presets.has(prefs.quizEndpoint) ? prefs.quizEndpoint : '');
-				drop.onChange(url => {
-					input.setDisabled(!!url).setValue(url);
-					changeEndpoint(url);
-				});
+		const panel = section.createDiv();
+		const draw = () => {
+			renderVendorPanel(panel, {
+				app: this.app,
+				zh: this.plugin.settings.language === 'zh-CN',
+				settings: () => this.plugin.settings,
+				save: changes => this.plugin.updateSettings(changes),
+				redraw: draw,
 			});
+		};
+		section.addEventListener('toggle', () => {
+			if (section.open) draw();
+			else panel.empty();
 		});
-		new Setting(section).setName(zh ? '文字模型 ID' : 'Text model ID').addText(text =>
-			text.setValue(prefs.quizModel).onChange(quizModel => this.plugin.updateSettings({ quizModel: quizModel.trim() })));
-		new Setting(section).setName(zh ? '视觉模型 ID（留空沿用文字模型）' : 'Vision model ID (defaults to text model)').addText(text =>
-			text.setValue(prefs.quizVision).onChange(quizVision => this.plugin.updateSettings({ quizVision: quizVision.trim() })));
 	}
+
 
 	private async testConnection(): Promise<void> {
 		try {

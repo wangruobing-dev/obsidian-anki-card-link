@@ -1,3 +1,4 @@
+import { extractExamples, figureBoxes } from '../core/quiz-figures';
 import { unzipSync } from 'fflate';
 import { loadPdfJs, type App } from 'obsidian';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
@@ -18,6 +19,7 @@ const languageIds = `self.addEventListener('message', ({data}) => {
 export interface QuizImage {
 	url: string;
 	link?: string;
+	width?: number;
 }
 
 export function decodeImage(url: string): ArrayBuffer {
@@ -144,19 +146,31 @@ function pageText(canvas: HTMLCanvasElement, rows: Row[], add: (url: string) => 
 	return result.join('\n');
 }
 
-function pdfApi(value: unknown): value is { getDocument: (args: { data: Uint8Array; isEvalSupported: false }) => { promise: Promise<PDFDocumentProxy> } } {
+declare const ACL_PDF_CMAPS: Record<string, string>;
+
+export class QuizCMapReader {
+	async fetch({ name }: { name: string }) {
+		const data = ACL_PDF_CMAPS[name];
+		if (typeof data !== 'string') throw Error('Missing PDF CMap');
+		return { cMapData: new Uint8Array(decodeImage(data)), isCompressed: true };
+	}
+}
+
+function pdfApi(value: unknown): value is { getDocument: (args: { data: Uint8Array; isEvalSupported: false; CMapReaderFactory: typeof QuizCMapReader; useWorkerFetch: false }) => { promise: Promise<PDFDocumentProxy> } } {
 	return !!value && typeof value === 'object' && 'getDocument' in value && typeof value.getDocument === 'function';
 }
 
 export class QuizDocument {
 	readonly images: QuizImage[] = [];
 	readonly pages: string[] = [];
+	readonly pageHints: string[] = [];
+	readonly examples: QuizItem[] = [];
 	private worker?: Worker;
 	private workerUrl?: string;
 	private closed = false;
 
-	add(url: string, link?: string): string {
-		return '⟦img:' + (this.images.push({ url, link }) - 1) + '⟧';
+	add(url: string, link?: string, width?: number): string {
+		return '⟦img:' + (this.images.push({ url, link, width }) - 1) + '⟧';
 	}
 
 	async markdown(app: App, source: string, path: string, attachments: File[] = []): Promise<string> {
@@ -201,10 +215,10 @@ export class QuizDocument {
 		}))));
 	}
 
-	async pdf(bytes: Uint8Array, answers: boolean, progress: (message: string) => void): Promise<QuizItem[]> {
+	async pdf(bytes: Uint8Array, answers: boolean, progress: (message: string) => void, renderOnly = false): Promise<QuizItem[]> {
 		const api: unknown = await loadPdfJs();
 		if (!pdfApi(api)) throw Error('PDF.js unavailable');
-		const pdf = await api.getDocument({ data: bytes, isEvalSupported: false }).promise;
+		const pdf = await api.getDocument({ data: bytes, isEvalSupported: false, CMapReaderFactory: QuizCMapReader, useWorkerFetch: false }).promise;
 		const texts: string[] = [];
 		const positions: Row[][] = [];
 		try {
@@ -222,26 +236,40 @@ export class QuizDocument {
 				await page.render({ canvasContext, viewport }).promise;
 				const url = canvas.toDataURL('image/jpeg', 0.88);
 				this.pages.push(url);
-				let rows = await textRows(page, scale);
-				if (rows.map(r => r.text).join('').trim().length < 12) {
+				let rows = await textRows(page, scale).catch(() => []);
+				if (!renderOnly && rows.map(r => r.text).join('').trim().length < 12) {
 					progress('OCR ' + i + ' / ' + pdf.numPages);
 					try {
 						rows = await this.recognize(url);
 					} catch (error) {
 						if (this.closed) throw error;
-						rows = [];
+						throw Error('PDF ' + i + ' · OCR 失败 / OCR failed');
 					}
+					if (!rows.length && !this.closed) progress('PDF ' + i + ' · OCR 未识别文字 / no text');
 				}
-				texts.push(pageText(canvas, rows, value => this.add(value)));
+				const extracted = extractExamples(rows, i - 1, answers, (from, to, count) =>
+					figureBoxes(canvasContext, from, to, count).map((box, n) => this.add(cropImage(canvas, box.x, box.y, box.w, box.h), undefined, n ? 100 : box.w / box.h < 1.6 ? 360 : 560)));
+				const useExamples = extracted.some(q => q.figure) || (extracted.length > 0 && rows.some(row => /^ABC[D-G]*$/u.test(row.text.replace(/\s/gu, ''))));
+				if (useExamples) this.examples.push(...extracted);
+				if (renderOnly) this.pageHints.push(rows.map(row => row.text).join('\n'));
+				else texts.push(useExamples ? '' : pageText(canvas, rows, value => this.add(value)));
 				positions.push(rows);
 				page.cleanup();
 				canvas.width = canvas.height = 0;
 			}
+			if (renderOnly) return [];
 			const items = parseQuizPages(texts, answers);
+			if (this.examples.length) {
+				for (let i = items.length - 1; i >= 0; i--) {
+					const q = items[i];
+					if (!q) continue;
+					if (!q.options.length && /学习任务|课程内容|教学目标|目录/u.test(q.source) && !/【例/u.test(q.source)) items.splice(i, 1);
+				}
+			}
 			for (const item of items) {
 				const page = item.page ?? 0;
 				const rows = positions[page] ?? [];
-				// Never send an unsegmented PDF page to a cloud model.
+				// Smart mode never sends an unsegmented PDF page.
 				if (!rows.length) {
 					item.manualOnly = true;
 					item.review = true;
@@ -259,11 +287,23 @@ export class QuizDocument {
 				await image.decode();
 				item.region = cropImage(image, 0, Math.floor(top), image.naturalWidth, Math.ceil(bottom - top));
 			}
-			return items;
+			return [...items, ...this.examples].sort((a, b) => (a.page ?? 0) - (b.page ?? 0));
 		} finally {
 			this.releaseWorker();
 			await pdf.destroy();
 		}
+	}
+
+	async cropPageRegion(page: number, bounds: number[], option: boolean): Promise<string> {
+		const url = this.pages[page];
+		const [left, top, right, bottom] = bounds;
+		if (!url || left === undefined || top === undefined || right === undefined || bottom === undefined ||
+			left < 0 || top < 0 || right > 1000 || bottom > 1000 || right - left < 5 || bottom - top < 5) throw Error('Invalid region');
+		const image = createEl('img');
+		image.src = url;
+		await image.decode();
+		const x = image.naturalWidth / 1000, y = image.naturalHeight / 1000;
+		return this.add(cropImage(image, left * x, top * y, (right - left) * x, (bottom - top) * y), undefined, option ? 100 : 560);
 	}
 
 	close(): void {

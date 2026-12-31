@@ -1,0 +1,15 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>ACL PDF regression</title>
+</head>
+<body>
+<script>
+// Obsidian exposes createEl/createDiv as globals in its renderer; the harness mirrors that.
+window.createEl = tag => document.createElement(tag);
+window.createDiv = () => document.createElement('div');
+</script>
+<script src="/harness.js"></script>
+</body>
+</html>

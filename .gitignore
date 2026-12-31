@@ -18,6 +18,9 @@ docs/*
 # Plugin user settings
 data.json
 
+# Local regression reports
+test-data/pdf-regression-report.json
+
 # Logs
 *.log
 npm-debug.log*

@@ -18,9 +18,53 @@ export function captureSelection(view: MarkdownView | null): QuizSelection | und
 	return undefined;
 }
 
-export async function writeQuiz(app: App, items: QuizItem[], answers: boolean, images: QuizImage[],
-	source: QuizSelection | string, signal: AbortSignal, zh: boolean): Promise<TFile | undefined> {
-	if (!items.length || !items.every(item => ready(item, answers))) throw Error(zh ? '请先完成检查' : 'Review unfinished');
+export interface QuizGroup {
+	name: string;
+	items: QuizItem[];
+	images: QuizImage[];
+}
+
+export interface QuizNote {
+	source: QuizSelection | string;
+	text: string;
+	images: QuizImage[];
+}
+
+const EXTENSION = /\.(?:md|markdown|txt|docx|pdf|xlsx|xls|csv)$/iu;
+
+function stripExtension(name: string): string {
+	return name.replace(EXTENSION, '');
+}
+
+export function planQuizNotes(groups: QuizGroup[], answers: boolean, combined: string | undefined, zh: boolean): QuizNote[] {
+	if (!groups.length || groups.some(g => !g.items.length || g.items.some(item => !ready(item, answers)))) {
+		throw Error(zh ? '请先完成检查' : 'Review unfinished');
+	}
+	const images: QuizImage[] = [];
+	const used = new Set<string>();
+	const notes = groups.map(group => {
+		const text = formatQuiz(group.items, answers);
+		for (const id of quizImages(text)) {
+			if (!group.images[id]) throw Error(group.name + (zh ? ' · 找不到题图 ' : ' · Missing image ') + id);
+		}
+		if (combined === undefined) return { source: group.name, text, images: group.images };
+		const offset = images.length;
+		for (const image of group.images) images.push(image);
+		const title = stripExtension(group.name).replace(/[\r\n⟦⟧]/gu, ' ').trim() || 'Quiz';
+		let heading = title;
+		for (let n = 2; used.has(heading); n++) heading = title + ' (' + n + ')';
+		used.add(heading);
+		const body = text.replace(picture, (_, id: string) => '⟦img:' + (offset + Number(id)) + '⟧');
+		return { source: group.name, text: '# ' + heading + '\n\n' + body, images };
+	});
+	if (combined === undefined) return notes;
+	const name = combined.trim().replace(/\.md$/iu, '').trim();
+	if (!name) throw Error(zh ? '请填写合并笔记名称' : 'Enter a note name');
+	return [{ source: name + '.md', text: notes.map(note => note.text).join('\n\n---\n\n'), images }];
+}
+
+export async function writeQuiz(app: App, note: QuizNote, signal: AbortSignal, zh: boolean): Promise<TFile | undefined> {
+	const { source, images, text } = note;
 	const { fileManager, vault } = app;
 	const check = () => {
 		signal.throwIfAborted();
@@ -33,13 +77,12 @@ export async function writeQuiz(app: App, items: QuizItem[], answers: boolean, i
 	let path: string;
 	if (typeof source === 'string') {
 		const folder = fileManager.getNewFileParent(app.workspace.getActiveFile()?.path ?? '').path;
-		const base = source.replace(/\.[^.]+$/u, '').replace(/[\\/:*?"<>|#^[\]]/gu, '-').trim() || 'Quiz';
+		const base = stripExtension(source).replace(/[\\/:*?"<>|#^[\]]/gu, '-').trim() || 'Quiz';
 		path = normalizePath(folder + '/' + base + '.md');
 		for (let suffix = 1; vault.getAbstractFileByPath(path); suffix++) {
 			path = normalizePath(folder + '/' + base + ' (' + suffix + ').md');
 		}
 	} else path = source.file.path;
-	const text = formatQuiz(items, answers);
 	const links = new Map<number, string>();
 	const created: TFile[] = [];
 	try {
@@ -56,7 +99,11 @@ export async function writeQuiz(app: App, items: QuizItem[], answers: boolean, i
 			const name = await fileManager.getAvailablePathForAttachment('quiz-' + Date.now() + '-' + id + '.' + ext, path);
 			const file = await vault.createBinary(name, decodeImage(image.url));
 			created.push(file);
-			const link = fileManager.generateMarkdownLink(file, path);
+			let link = fileManager.generateMarkdownLink(file, path);
+			if (image.width) {
+				if (link.endsWith(']]')) link = link.slice(0, -2) + '|' + image.width + ']]';
+				else link = link.replace(/^(!?\[)[^\]]*\]/u, '$1' + image.width + ']');
+			}
 			links.set(id, link.startsWith('!') ? link : '!' + link);
 		}
 		check();

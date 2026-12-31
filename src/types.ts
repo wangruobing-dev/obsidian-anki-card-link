@@ -6,12 +6,70 @@ export const LANGUAGES = ['en', 'zh-CN'] as const;
 
 export type Language = (typeof LANGUAGES)[number];
 
+export const QUIZ_EFFORTS = ['default', 'none', 'low', 'medium', 'high', 'xhigh', 'max'] as const;
+export type QuizEffort = (typeof QUIZ_EFFORTS)[number];
+
+// DeepSeek's reasoning_effort enum: none disables thinking, low/high/max enable it.
+// It also accepts minimal (->low) and medium/xhigh (->high) for compatibility,
+// but only these levels are offered in the UI.
+export const DEEPSEEK_EFFORTS: readonly QuizEffort[] = ['default', 'none', 'low', 'high', 'max'];
+
+export function isQuizEffort(value: unknown): value is QuizEffort {
+	return QUIZ_EFFORTS.some(level => level === value);
+}
+
+// Reads persisted values, folding the retired `minimal` level into `low`.
+export function quizEffortFromStored(value: unknown): QuizEffort | undefined {
+	if (value === 'minimal') return 'low';
+	return isQuizEffort(value) ? value : undefined;
+}
+
+export const QUIZ_STYLES = ['plain', 'openai', 'deepseek', 'gemini', 'anthropic'] as const;
+export type QuizStyle = (typeof QUIZ_STYLES)[number];
+export interface QuizProvider {
+	id: string;
+	name: string;
+	quizEndpoint: string;
+	quizSecret: string;
+	quizModel: string;
+	quizEffort: QuizEffort;
+	style: QuizStyle;
+	api: 'chat' | 'messages';
+}
+
+export interface QuizModel {
+	id: string;
+	label: string;
+	modelId: string;
+	enabled: boolean;
+	style: QuizStyle;
+	effort: QuizEffort;
+}
+
+export interface QuizVendor {
+	id: string;
+	name: string;
+	endpoint: string;
+	secretRef: string;
+	api: 'chat' | 'messages';
+	models: QuizModel[];
+}
+
+export interface QuizModelRef {
+	vendorId: string;
+	modelId: string;
+}
+
 export interface AnkiCardLinkSettings {
+	quizVendors: QuizVendor[];
+	quizDefaultModel: QuizModelRef | null;
+	quizProviders: QuizProvider[];
+	quizProviderId: string;
+	quizEffort: QuizEffort;
 	quizAI: boolean;
 	quizEndpoint: string;
 	quizSecret: string;
 	quizModel: string;
-	quizVision: string;
 	hiddenCommands: string[];
 	language: Language;
 	ankiConnectUrl: string;

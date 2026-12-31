@@ -3,10 +3,14 @@ import { DEFAULT_MULTI_LINE_SEPARATORS, DEFAULT_SINGLE_LINE_SEPARATORS } from '.
 
 export const DEFAULT_SETTINGS: AnkiCardLinkSettings = {
 	quizAI: false,
+	quizVendors: [],
+	quizDefaultModel: null,
+	quizProviders: [],
+	quizProviderId: '',
+	quizEffort: 'default',
 	quizEndpoint: 'https://api.openai.com/v1',
 	quizSecret: '',
 	quizModel: '',
-	quizVision: '',
 	hiddenCommands: [],
 	language: 'en',
 	ankiConnectUrl: 'http://127.0.0.1:8765',

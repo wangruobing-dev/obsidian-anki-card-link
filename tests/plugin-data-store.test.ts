@@ -2,6 +2,15 @@ import { describe, expect, it } from 'vitest';
 import { migratePluginData } from '../src/services/plugin-data-store';
 
 describe('plugin data migration', () => {
+	it.each([['high', 'high'], ['unknown', 'default'], [undefined, 'default']])('loads reasoning effort %s', (quizEffort, expected) => {
+		expect(migratePluginData({ version: 4, settings: { quizEffort } }).settings.quizEffort).toBe(expected);
+	});
+	it.each([['vision', 'vision'], ['', 'text']])('merges legacy model settings with vision ID "%s"', (quizVision, expected) => {
+		const { settings } = migratePluginData({ version: 4, settings: { quizVision, quizModel: 'text' } });
+		expect(settings.quizModel).toBe(expected);
+		expect(settings).not.toHaveProperty('quizVision');
+	});
+
 	it.each([2, 3, 4])('adds the automatic vault name default to V%s settings and preserves a custom name', (version) => {
 		const old = migratePluginData({ version, settings: { defaultDeckName: '软考', useCurrentFolderAsDeck: false } });
 		expect(old.settings).toMatchObject({ vaultDeckName: '', defaultDeckName: '软考', useCurrentFolderAsDeck: false });

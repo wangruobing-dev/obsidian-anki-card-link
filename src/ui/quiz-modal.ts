@@ -1,9 +1,26 @@
-import { Modal, Notice, type App, type MarkdownView } from 'obsidian';
-import type { AnkiCardLinkSettings } from '../types';
+import { Modal, Notice, Setting, type App, type MarkdownView, type TFile } from 'obsidian';
+import { isQuizEffort, type AnkiCardLinkSettings, type QuizEffort, type QuizModel, type QuizModelRef, type QuizVendor } from '../types';
 import { blankItem, letter, malformed, parseQuiz, parseQuizPages, quizImages, quizText, ready, type QuizItem } from '../core/quiz-import';
 import { QuizDocument, readDocx, cropImage } from '../services/quiz-document';
-import { captureSelection, writeQuiz, type QuizSelection } from '../services/quiz-save';
-import { completeQuiz, quizConfig } from '../services/quiz-ai';
+import { captureSelection, planQuizNotes, writeQuiz, type QuizSelection, type QuizNote } from '../services/quiz-save';
+import { completeQuiz, quizConfig, recognizeQuiz } from '../services/quiz-ai';
+import { defaultModel, providerOf, resolveModel } from '../services/quiz-vendors';
+import { fillEffortSelect } from './quiz-effort';
+import { fillModelSelect, modelChoiceValue, type ModelChoice } from './quiz-model-select';
+import { readXlsx } from '../core/xlsx-reader';
+import { readXls } from '../core/xls-reader';
+import { readCsv } from '../core/csv-reader';
+import { detectHeader, hasConfidentHeader, parseSheetItems, type ColumnMap } from '../core/quiz-excel';
+import type { SheetGrid } from '../core/quiz-grid';
+import { QuizSheetsModal, type SheetChoice } from './quiz-sheets-modal';
+import { QuizColumnModal, type ColumnChoice } from './quiz-column-modal';
+
+const EXCEL_FILE = /\.(?:xlsx|xls|csv)$/iu;
+const CANCELLED = '__acl_cancelled__';
+
+function isExcel(name: string): boolean {
+	return EXCEL_FILE.test(name);
+}
 
 function button(parent: HTMLElement, text: string, run: () => void, primary = false): HTMLButtonElement {
 	const btn = parent.createEl('button', { text, type: 'button' });
@@ -31,29 +48,91 @@ function splitSelector(row: HTMLElement, q: QuizItem, zh: boolean): HTMLSelectEl
 	return select;
 }
 
+interface QuizBatchEntry {
+	file: File;
+	name: string;
+	doc: QuizDocument;
+	items: QuizItem[];
+	warning: string;
+}
+
 export class QuizModal extends Modal {
-	private readonly selection?: QuizSelection;
+	private readonly quizSelection?: QuizSelection;
 	private readonly zh: boolean;
 	private readonly abort = new AbortController();
-	private doc = new QuizDocument();
-	private file?: File;
+	// Modal.doc is a read-only getter in Obsidian.
+	private quizDocument = new QuizDocument();
+	private quizFiles: File[] = [];
+	private entries: QuizBatchEntry[] = [];
+	private failures = new Map<File, string>();
+	private combined = true;
+	private noteName = '';
+	private fileProgress = '';
 	private attachments: File[] = [];
 	private answers = false;
+	private recognitionMode: 'local' | 'smart' | 'full';
 	private items: QuizItem[] = [];
 	private index = 0;
-	private model = '';
+	private sessionModel: { vendor: QuizVendor; model: QuizModel } | undefined;
+	private sessionEffort: QuizEffort = 'default';
 	private busy = false;
 	private error = '';
 	private cropPage = -1;
 
 	constructor(app: App, private readonly prefs: AnkiCardLinkSettings, view: MarkdownView | null) {
 		super(app);
+		this.recognitionMode = prefs.quizAI ? 'smart' : 'local';
+		this.sessionModel = defaultModel(prefs);
+		this.sessionEffort = this.sessionModel?.model.effort ?? 'default';
 		this.zh = prefs.language === 'zh-CN';
-		this.selection = captureSelection(view);
+		this.quizSelection = captureSelection(view);
 		this.modalEl.addClass('acl-quiz');
 	}
 
 	private t = (zh: string, en: string) => this.zh ? zh : en;
+
+	private currentRef(): QuizModelRef | null {
+		const current = this.sessionModel;
+		return current ? { vendorId: current.vendor.id, modelId: current.model.id } : null;
+	}
+
+	private effortPicker(parent: HTMLElement): void {
+		const panel = parent.createDiv();
+		const render = () => {
+			panel.empty();
+			const modelRow = new Setting(panel).setName(this.t('使用模型', 'Model'));
+			const select = modelRow.controlEl.createEl('select', { cls: 'dropdown acl-quiz-model' });
+			const choices = fillModelSelect(select, this.prefs, {
+				withVendor: true,
+				empty: this.t('请先在设置中添加模型', 'Add a model in settings first'),
+				defaultRef: this.prefs.quizDefaultModel,
+				defaultSuffix: this.t('（默认）', ' (default)'),
+			});
+			select.value = modelChoiceValue(choices, this.currentRef());
+			select.disabled = !choices.length;
+			select.onchange = () => {
+				const choice = choices.find(item => item.value === select.value);
+				if (choice) this.applyChoice(choice);
+				render();
+			};
+			const model = this.sessionModel?.model;
+			if (!model || model.style === 'plain') return;
+			const effortRow = new Setting(panel).setName(this.t('推理强度', 'Reasoning effort'));
+			const effortSelect = effortRow.controlEl.createEl('select', { cls: 'dropdown acl-quiz-effort' });
+			fillEffortSelect(effortSelect, this.zh, model.style, this.sessionEffort, model.effort);
+			effortSelect.onchange = () => {
+				if (isQuizEffort(effortSelect.value)) this.sessionEffort = effortSelect.value;
+			};
+		};
+		render();
+	}
+
+	private applyChoice(choice: ModelChoice): void {
+		const resolved = resolveModel(this.prefs, choice.ref);
+		if (!resolved) return;
+		this.sessionModel = resolved;
+		this.sessionEffort = resolved.model.effort;
+	}
 
 	override onOpen(): void {
 		const root = this.contentEl;
@@ -62,30 +141,58 @@ export class QuizModal extends Modal {
 		this.setTitle(t('整理为选择题', 'Organize multiple-choice questions'));
 		const source = root.createDiv({ cls: 'acl-quiz-line' });
 		const info = source.createSpan();
-		const file = root.createEl('input', { type: 'file', attr: { accept: '.md,.txt,.docx,.pdf,.markdown,.png,.jpg,.jpeg,.webp,.gif,.bmp' } });
+		const file = root.createEl('input', { type: 'file', attr: { accept: '.md,.txt,.docx,.pdf,.markdown,.xlsx,.xls,.csv,.png,.jpg,.jpeg,.webp,.gif,.bmp' } });
 		file.multiple = true;
 		file.hidden = true;
-		const refresh = () => info.setText(this.file?.name ?? (this.selection
-			? t('当前选区 · ', 'Selection · ') + this.selection.text.length : 'PDF · DOCX · TXT · Markdown'));
+		const batch = root.createDiv();
+		const refresh = () => {
+			const docs = this.quizFiles;
+			info.setText(docs.length > 1 ? docs.length + t(' 份文档', ' documents') : docs[0]?.name ?? (this.quizSelection
+				? t('当前选区 · ', 'Selection · ') + this.quizSelection.text.length : 'PDF · DOCX · TXT · Markdown'));
+			batch.empty();
+			if (docs.length < 2) return;
+			const list = batch.createEl('details');
+			list.createEl('summary', { text: t('查看文件顺序', 'File order') });
+			const names = list.createEl('ol');
+			for (const doc of docs) names.createEl('li', { text: doc.name });
+			const row = batch.createEl('label', { cls: 'acl-quiz-line' });
+			row.createSpan({ text: t('输出方式', 'Output') });
+			const output = row.createEl('select', { cls: 'dropdown' });
+			output.createEl('option', { text: t('合并为一篇笔记（按一级标题分组）', 'One note with level-one headings') });
+			output.createEl('option', { text: t('每个文件单独生成笔记', 'One note per file') });
+			output.selectedIndex = this.combined ? 0 : 1;
+			const name = batch.createEl('label', { cls: 'acl-quiz-field' });
+			name.createSpan({ text: t('合并笔记名称', 'Combined note name') });
+			const input = name.createEl('input', { type: 'text' });
+			input.value = this.noteName;
+			input.oninput = () => { this.noteName = input.value; };
+			name.hidden = !this.combined;
+			output.onchange = () => {
+				this.combined = output.selectedIndex === 0;
+				name.hidden = !this.combined;
+			};
+		};
 		refresh();
-		button(source, t('选择文件', 'Choose file'), () => file.click());
-		if (this.selection) button(source, t('使用选区', 'Use selection'), () => {
-			this.file = undefined;
+		button(source, t('选择文件（可多选）', 'Choose files'), () => file.click());
+		if (this.quizSelection) button(source, t('使用选区', 'Use selection'), () => {
+			this.quizFiles = [];
+			this.attachments = [];
 			file.value = '';
 			refresh();
 		});
 		file.onchange = () => {
 			const files = Array.from(file.files ?? []);
-			const docs = files.filter(f => /\.(?:md|txt|docx|pdf|markdown)$/iu.test(f.name));
-			if (docs.length !== 1) {
-				new Notice(t('请选择一份文档，可同时选择关联图片。', 'Select one document and optional images.'));
+			const docs = files.filter(f => /\.(?:md|txt|docx|pdf|markdown|xlsx|xls|csv)$/iu.test(f.name));
+			if (!docs.length) {
+				new Notice(t('请至少选择一份文档。', 'Select at least one document.'));
 				return;
 			}
-			this.file = docs[0];
-			this.attachments = files.filter(f => f !== this.file);
+			this.quizFiles = docs;
+			this.attachments = files.filter(f => !docs.includes(f));
+			this.noteName = (docs[0]?.name.replace(/\.[^.]+$/u, '') ?? '') + t('等题集', ' collection');
 			refresh();
 		};
-		root.createDiv({ cls: 'setting-item-description', text: t('导入外部 Markdown 时，请同时选择引用的本地图片。', 'Include linked local images when choosing a Markdown file.') });
+		root.createDiv({ cls: 'setting-item-description', text: t('可同时选择多份文档或 Excel 题库（.xlsx / .xls / .csv）。导入 Markdown 时请一并选择引用的本地图片。', 'Select one or more documents or Excel question banks (.xlsx / .xls / .csv). Include local images for Markdown.') });
 		for (const [answer, title, desc] of [
 			[false, t('无答案', 'Practice without answers'), t('清空答案及解析，保留【解析】位置。', 'Leave the answer and explanation blank.')],
 			[true, t('有答案及解析', 'With answers and explanations'), t('保留原文，补全所有缺项后才能写入。', 'Keep the source key. Complete missing fields before saving.')],
@@ -98,9 +205,33 @@ export class QuizModal extends Modal {
 			body.createEl('strong', { text: title });
 			body.createDiv({ text: desc, cls: 'setting-item-description' });
 		}
-		root.createEl('p', { cls: 'setting-item-description', text: this.prefs.quizAI
-			? t('云端 AI 已开启。两种模式都会自动发送识别异常的题目和相关图片，可能产生费用。', 'Cloud AI is on. Both modes may send unclear questions and images for paid processing.')
-			: t('仅本地处理。可在插件设置中启用 AI，也可手动补齐。', 'Local only. Enable AI in settings or complete questions manually.') });
+		const modeRow = root.createEl('label', { cls: 'acl-quiz-line' });
+		modeRow.createSpan({ text: t('识别方式', 'Recognition') });
+		const mode = modeRow.createEl('select', { cls: 'dropdown' });
+		for (const [value, text] of [
+			['smart', t('智能识别（推荐）', 'Smart (recommended)')],
+			['full', t('全程 AI 识别', 'Full AI')],
+			['local', t('仅本地识别', 'Local only')],
+		] as const) {
+			const option = mode.createEl('option', { text });
+			option.value = value;
+			option.disabled = !this.prefs.quizAI && value !== 'local';
+		}
+		mode.value = this.recognitionMode;
+		const detail = root.createEl('p', { cls: 'setting-item-description' });
+		const effort = root.createDiv();
+		const renderMode = () => {
+			this.recognitionMode = mode.value === 'local' || !this.prefs.quizAI ? 'local' : mode.value === 'full' ? 'full' : 'smart';
+			effort.empty();
+			if (this.recognitionMode !== 'local') this.effortPicker(effort);
+			detail.setText(this.recognitionMode === 'full'
+				? t('将发送全部 PDF 页面和文字，或完整选区、文档及关联图片。每批 4 页，可能附下一页。调用和重试可能收费。', 'Sends all PDF pages and text, or the entire selection or document and images. Four pages per batch plus possible overlap. Charges may apply.')
+				: this.recognitionMode === 'smart'
+					? t('先在本地识别，仅将异常题目、需补答的题目及相关图片交给 AI，可能收费。', 'Local first. Unclear questions or missing answers and related images may be sent to AI at a cost.')
+					: t('不调用云端 AI。使用本地解析和 OCR，缺项需手动补齐。可在插件设置中启用云端模式。', 'Local parsing and OCR only. Complete missing fields manually. Enable cloud modes in settings.'));
+		};
+		mode.onchange = renderMode;
+		renderMode();
 		this.message();
 		const footer = root.createDiv({ cls: 'acl-quiz-line' });
 		button(footer, t('取消', 'Cancel'), () => this.close());
@@ -114,7 +245,7 @@ export class QuizModal extends Modal {
 	private progress(message: string): void {
 		this.abort.signal.throwIfAborted();
 		this.contentEl.empty();
-		this.contentEl.createEl('p', { text: message });
+		this.contentEl.createEl('p', { text: this.fileProgress + message });
 		button(this.contentEl, this.t('取消并关闭', 'Cancel and close'), () => this.close());
 	}
 
@@ -129,37 +260,228 @@ export class QuizModal extends Modal {
 		} finally {
 			this.busy = false;
 			if (!this.abort.signal.aborted) {
-				if (this.items.length) this.preview();
+				if (this.failures.size) this.showFailures();
+				else if (this.items.length) this.preview();
 				else this.onOpen();
 			}
 		}
 	}
 
 	private async load(): Promise<void> {
-		const file = this.file;
-		if (!file && !this.selection) throw Error(this.t('请选择文件或先选中笔记内容。', 'Select text or choose a file.'));
-		this.progress(this.t('正在提取题目…', 'Reading questions…'));
-		this.doc.close();
-		this.doc = new QuizDocument();
-		const ext = file?.name.split('.').pop()?.toLowerCase();
-		if (file && ext === 'pdf') {
-			this.items = await this.doc.pdf(new Uint8Array(await file.arrayBuffer()), this.answers, msg => this.progress(msg));
+		if (this.quizFiles.length < 2) {
+			const single = this.quizFiles[0];
+			if (single && isExcel(single.name)) {
+				await this.readBatch([single]);
+				return;
+			}
+			return this.loadOne(single);
+		}
+		this.index = 0;
+		if (this.combined && !this.noteName.trim().replace(/\.md$/iu, '').trim()) throw Error(this.t('请填写合并笔记名称', 'Enter a note name'));
+		await this.readBatch(this.quizFiles);
+	}
+
+	private async readBatch(files: File[]): Promise<void> {
+		this.failures.clear();
+		for (const [i, file] of files.entries()) {
+			this.abort.signal.throwIfAborted();
+			this.fileProgress = (i + 1) + '/' + files.length + ' · ' + file.name + ' · ';
+			this.progress(this.t('正在读取…', 'Reading…'));
+			this.error = '';
+			this.items = [];
+			try {
+				if (isExcel(file.name)) {
+					await this.loadExcel(file);
+				} else {
+					await this.loadOne(file);
+					this.entries.push({ file, name: file.name, items: this.items, doc: this.quizDocument, warning: this.error });
+					this.quizDocument = new QuizDocument();
+				}
+			} catch (error) {
+				this.abort.signal.throwIfAborted();
+				if (error instanceof Error && error.message === CANCELLED) {
+					this.close();
+					return;
+				}
+				this.failures.set(file, error instanceof Error ? error.message : 'Error');
+			}
+		}
+		this.fileProgress = '';
+		this.error = '';
+		this.entries.sort((a, b) => this.quizFiles.indexOf(a.file) - this.quizFiles.indexOf(b.file));
+		this.items = [];
+		if (!this.failures.size) this.activateEntry();
+	}
+
+	private pickSheets(choices: SheetChoice[]): Promise<SheetChoice[]> {
+		return new Promise((resolve, reject) => {
+			const modal = new QuizSheetsModal(this.app, choices, this.zh, resolve, () => reject(Error(CANCELLED)));
+			modal.open();
+		});
+	}
+
+	private pickMapping(sheet: SheetGrid): Promise<ColumnChoice> {
+		return new Promise((resolve, reject) => {
+			const modal = new QuizColumnModal(this.app, sheet, this.zh, resolve, () => reject(Error(CANCELLED)));
+			modal.open();
+		});
+	}
+
+	private async loadExcel(file: File): Promise<void> {
+		const t = this.t;
+		const bytes = new Uint8Array(await file.arrayBuffer());
+		const ext = file.name.split('.').pop()?.toLowerCase();
+		this.progress(t('正在读取表格…', 'Reading spreadsheet…'));
+		const workbook = ext === 'csv' ? readCsv(bytes, file.name) : ext === 'xls' ? readXls(bytes) : readXlsx(bytes);
+		const sheets = workbook.sheets.filter(sheet => sheet.rows.length > 0);
+		if (!sheets.length) throw Error(t('表格中没有可读取的内容。', 'The spreadsheet is empty.'));
+		let picked: SheetChoice[] = sheets.map((sheet, index) => ({
+			key: String(index), workbook: file.name, index, sheet: sheet.name, rows: sheet.rows.length, images: sheet.images.length,
+		}));
+		if (picked.length > 1) {
+			this.progress(t('请选择需要导入的工作表…', 'Choose the worksheets to import…'));
+			picked = await this.pickSheets(picked);
+		}
+		const errors: string[] = [];
+		const produced: QuizBatchEntry[] = [];
+		for (const [i, choice] of picked.entries()) {
+			this.abort.signal.throwIfAborted();
+			const sheet = sheets[choice.index];
+			if (!sheet) continue;
+			this.fileProgress = file.name + ' · ' + sheet.name + ' · ';
+			this.progress(t('Excel ', 'Excel ') + (i + 1) + '/' + picked.length + ' · ' + sheet.name);
+			try {
+				const entry = await this.parseExcelSheet(file, sheet, i, picked.length);
+				if (!entry.items.length) throw Error(t('未识别到题目', 'No questions found'));
+				produced.push(entry);
+			} catch (error) {
+				this.abort.signal.throwIfAborted();
+				if (error instanceof Error && error.message === CANCELLED) throw error;
+				errors.push(sheet.name + ' · ' + (error instanceof Error ? error.message : 'Error'));
+			}
+		}
+		if (!produced.length) throw Error(errors.join('；') || t('未识别到题目', 'No questions found'));
+		const first = produced[0];
+		if (first && errors.length) first.warning = [first.warning, t('未导入的工作表：', 'Skipped worksheets: ') + errors.join('；')].filter(Boolean).join(' ');
+		this.entries.push(...produced);
+		this.fileProgress = '';
+	}
+
+	private async parseExcelSheet(file: File, sheet: SheetGrid, sheetIndex: number, total: number): Promise<QuizBatchEntry> {
+		const t = this.t;
+		this.error = '';
+		const detection = detectHeader(sheet.rows);
+		let mapping: ColumnMap;
+		let startRow: number;
+		if (hasConfidentHeader(detection)) {
+			mapping = detection.mapping;
+			startRow = detection.headerRow + 1;
 		} else {
-			let text = this.selection?.text ?? '';
+			this.progress(t('请确认列映射…', 'Confirm column mapping…'));
+			const choice = await this.pickMapping(sheet);
+			mapping = choice.mapping;
+			startRow = choice.startRow;
+		}
+		const doc = new QuizDocument();
+		const tag = 'Excel ' + (sheetIndex + 1) + '/' + total + ' · ' + sheet.name;
+		let items: QuizItem[];
+		if (this.recognitionMode === 'full') {
+			const config = this.aiConfig();
+			const lines = sheet.rows.map(row => row.join(' | '));
+			for (const image of sheet.images) {
+				const token = doc.add(image.url);
+				const index = Math.max(0, Math.min(image.row, lines.length - 1));
+				lines[index] = ((lines[index] ?? '') + ' ' + token).trim();
+			}
+			items = await recognizeQuiz({ pages: [], images: doc.images, text: lines.join('\n') }, this.answers, config, this.abort.signal,
+				(batch, all, attempt) => this.progress(tag + ' · AI ' + batch + '/' + all + (attempt ? t(' · 重试', ' · Retry') : '')));
+		} else {
+			this.progress(tag + ' · ' + t('本地解析中…', 'Local parsing…'));
+			await new Promise<void>(resolve => { window.setTimeout(resolve, 16); });
+			items = parseSheetItems(sheet, mapping, { answers: this.answers, addImage: url => doc.add(url), startRow });
+		}
+		if (!items.length) throw Error(t('未识别到题目', 'No questions found'));
+		if (this.recognitionMode === 'smart') {
+			this.quizDocument = doc;
+			this.items = items;
+			for (const [i, item] of items.entries()) {
+				this.abort.signal.throwIfAborted();
+				if (ready(item, this.answers) || item.manualOnly) continue;
+				this.index = i;
+				try {
+					await this.ai(item);
+				} catch (e) {
+					this.error = t('部分题目需检查。', 'Review incomplete items. ') + (e instanceof Error ? e.message : '');
+					if (e instanceof Error && /HTTP (401|403|404)|API|HTTPS/u.test(e.message)) break;
+				}
+			}
+		}
+		this.index = Math.max(0, items.findIndex(item => !ready(item, this.answers)));
+		return { file, name: file.name + ' · ' + sheet.name, items, doc, warning: this.error };
+	}
+
+	private activateEntry(entry = this.entries.find(e => e.items.some(q => !ready(q, this.answers))) ?? this.entries[0]): void {
+		if (!entry) return;
+		this.quizDocument = entry.doc;
+		this.items = entry.items;
+		this.index = Math.max(0, this.items.findIndex(q => !ready(q, this.answers)));
+		this.cropPage = -1;
+		this.error = entry.warning;
+	}
+
+	private showFailures(): void {
+		const root = this.contentEl, t = this.t;
+		root.empty();
+		this.setTitle(t('未能整理的文件 · ', 'Failed files · ') + this.failures.size);
+		for (const [file, reason] of this.failures) root.createEl('p', { text: file.name + ' · ' + reason });
+		const actions = root.createDiv({ cls: 'acl-quiz-line' });
+		button(actions, t('重试失败文件', 'Retry failed files'), () => void this.task(() => this.readBatch([...this.failures.keys()])), true);
+		if (this.entries.length) button(actions, t('跳过失败文件，校对成功的 ', 'Skip failures and review ') + this.entries.length + t(' 份', ' files'), () => {
+			this.failures.clear();
+			this.activateEntry();
+			this.preview();
+		});
+		button(actions, t('返回重新选择', 'Back to selection'), () => {
+			for (const entry of this.entries) entry.doc.close();
+			this.entries = [];
+			this.failures.clear();
+			this.onOpen();
+		});
+	}
+
+	private async loadOne(file?: File): Promise<void> {
+		if (!file && !this.quizSelection) throw Error(this.t('请选择文件或先选中笔记内容。', 'Select text or choose a file.'));
+		this.progress(this.t('正在提取题目…', 'Reading questions…'));
+		this.quizDocument.close();
+		this.quizDocument = new QuizDocument();
+		const ext = file?.name.split('.').pop()?.toLowerCase();
+		const full = this.recognitionMode === 'full';
+		const config = full ? this.aiConfig() : undefined;
+		let text = this.quizSelection?.text ?? '';
+		if (file && ext === 'pdf') {
+			text = '';
+			this.items = await this.quizDocument.pdf(new Uint8Array(await file.arrayBuffer()), this.answers, msg => this.progress(msg), full);
+		} else {
 			if (file) {
-				if (ext === 'docx') text = readDocx(new Uint8Array(await file.arrayBuffer()), url => this.doc.add(url));
+				if (ext === 'docx') text = readDocx(new Uint8Array(await file.arrayBuffer()), url => this.quizDocument.add(url));
 				else if (['md', 'txt', 'markdown'].includes(ext ?? '')) text = await file.text();
 				else throw Error(this.t('请选择 PDF、DOCX、TXT 或 MD 文件。', 'Choose PDF, DOCX, TXT or MD.'));
 			}
 			if (!file || ext === 'md' || ext === 'markdown') {
-				text = await this.doc.markdown(this.app, text, file ? '' : this.selection?.file.path ?? '', this.attachments);
+				text = await this.quizDocument.markdown(this.app, text, file ? '' : this.quizSelection?.file.path ?? '', this.attachments);
 			}
-			this.items = parseQuizPages([text], this.answers);
+			if (!full) this.items = parseQuizPages([text], this.answers);
 		}
-		if (!this.items.length) throw Error(this.t('没有读到可整理的内容。', 'No readable content.'));
+		if (config) {
+			const { pages, images, pageHints } = this.quizDocument;
+			this.items = await recognizeQuiz({ pages, images, text, pageHints, examples: this.quizDocument.examples,
+				crop: (page, box, option) => this.quizDocument.cropPageRegion(page, box, option) }, this.answers, config, this.abort.signal,
+				(batch, total, attempt) => this.progress('AI · ' + batch + ' / ' + total + (attempt ? this.t(' · 重试', ' · Retry') : '')));
+		}
+		if (!this.items.length) throw Error(this.t('本地未能分题，请检查文字或改用全程 AI 识别。', 'No local questions detected. Check the source or try Full AI.'));
 		for (const [index, item] of this.items.entries()) {
 			this.abort.signal.throwIfAborted();
-			if (ready(item, this.answers) || item.manualOnly || !this.prefs.quizAI) continue;
+			if (this.recognitionMode !== 'smart' || ready(item, this.answers) || item.manualOnly) continue;
 			this.index = index;
 			try {
 				await this.ai(item);
@@ -171,14 +493,23 @@ export class QuizModal extends Modal {
 		this.index = Math.max(0, this.items.findIndex(item => !ready(item, this.answers)));
 	}
 
-	private async ai(item: QuizItem): Promise<void> {
-		const key = this.prefs.quizSecret ? this.app.secretStorage.getSecret(this.prefs.quizSecret) : '';
-		const config = quizConfig(this.prefs, key ?? '');
+	private aiConfig() {
+		if (this.recognitionMode === 'local') throw Error('Local only');
+		const current = this.sessionModel;
+		if (!current) throw Error(this.t('请检查 AI 模型及 API 设置。', 'Check model and API settings.'));
+		const provider = providerOf(current.vendor, current.model, this.sessionEffort);
+		const key = provider.quizSecret ? this.app.secretStorage.getSecret(provider.quizSecret) : '';
+		const config = quizConfig(this.prefs, key ?? '', provider);
 		if (!config || key === null) throw Error(this.t('请检查 AI 模型及 API 设置。', 'Check model and API settings.'));
+		return config;
+	}
+
+	private async ai(item: QuizItem): Promise<void> {
+		const config = this.aiConfig();
 		const index = this.index;
 		if (ready(item, this.answers)) return;
-		const result = await completeQuiz(item, this.answers, this.doc.images, config, this.abort.signal,
-			attempt => this.progress('AI · ' + (index + 1) + ' / ' + this.items.length + (attempt ? ' · ' + this.t('重试 ', 'Retry ') + attempt + '/3' : '')), this.model);
+		const result = await completeQuiz(item, this.answers, this.quizDocument.images, config, this.abort.signal,
+			attempt => this.progress('AI · ' + (index + 1) + ' / ' + this.items.length + (attempt ? ' · ' + this.t('重试 ', 'Retry ') + attempt + '/3' : '')));
 		this.items[index] = result;
 	}
 
@@ -192,9 +523,43 @@ export class QuizModal extends Modal {
 
 	private thumbnails(parent: HTMLElement, text: string): void {
 		for (const id of quizImages(text)) {
-			const image = this.doc.images[id];
+			const image = this.quizDocument.images[id];
 			if (image) parent.createEl('img', { cls: 'acl-quiz-thumb', attr: { src: image.url, alt: '⟦img:' + id + '⟧' } });
 		}
+	}
+
+	private switchEntry(entry: QuizBatchEntry): void {
+		this.activateEntry(entry);
+		this.preview();
+	}
+
+	private async saveNotes(): Promise<void> {
+		const t = this.t;
+		const batch = this.entries.length > 0;
+		const groups = batch ? this.entries.map(entry => ({
+			name: entry.name, items: entry.items, images: entry.doc.images,
+		})) : [{ name: this.quizFiles[0]?.name ?? '', items: this.items, images: this.quizDocument.images }];
+		const notes: QuizNote[] = planQuizNotes(groups, this.answers, batch && this.combined ? this.noteName : undefined, this.zh);
+		if (!this.quizFiles.length && this.quizSelection && notes[0]) notes[0].source = this.quizSelection;
+		let firstFile: TFile | undefined;
+		for (const [i, note] of notes.entries()) {
+			this.progress(t('正在写入 ', 'Saving ') + (i + 1) + '/' + notes.length);
+			try {
+				const file = await writeQuiz(this.app, note, this.abort.signal, this.zh);
+				firstFile ??= file;
+			} catch (error) {
+				if (i > 0) {
+					for (const entry of this.entries.splice(0, i)) entry.doc.close();
+					this.activateEntry();
+					throw Error(t('已写入 ', 'Saved ') + i + t(' 篇，重试仅写入剩余文件。', ' notes. Retry saves remaining files only. ') +
+						(error instanceof Error ? error.message : ''));
+				}
+				throw error;
+			}
+		}
+		this.close();
+		new Notice(t('已整理题目 · ', 'Questions saved · ') + groups.reduce((sum, group) => sum + group.items.length, 0));
+		if (firstFile) await this.app.workspace.getLeaf(false).openFile(firstFile);
 	}
 
 	private preview(): void {
@@ -203,7 +568,19 @@ export class QuizModal extends Modal {
 		const root = this.contentEl, t = this.t;
 		root.empty();
 		this.setTitle(t('逐题校对', 'Review questions') + ' · ' + (this.index + 1) + ' / ' + this.items.length);
+		const current = this.entries.findIndex(entry => entry.items === this.items);
+		const picker = this.entries.length ? root.createEl('select', { cls: 'dropdown' }) : undefined;
+		if (picker) {
+			picker.setAttribute('aria-label', t('切换文件', 'Switch file'));
+			for (const entry of this.entries) picker.createEl('option', { text: entry.name });
+			picker.selectedIndex = current;
+			picker.onchange = () => {
+				const entry = this.entries[picker.selectedIndex];
+				if (entry) this.switchEntry(entry);
+			};
+		}
 		const nav = root.createDiv({ cls: 'acl-quiz-line' });
+		nav.createSpan({ text: this.t('共 ', 'Total ') + this.items.length + this.t(' 题', ' questions') });
 		button(nav, t('上一题', 'Previous'), () => this.select(this.index - 1)).disabled = !this.index;
 		const jump = nav.createEl('select');
 		jump.onchange = () => this.select(jump.selectedIndex);
@@ -211,31 +588,39 @@ export class QuizModal extends Modal {
 		const pending = button(nav, '', () => {
 			const start = this.index + 1;
 			const next = this.items.findIndex((v, i) => i >= start && !ready(v, this.answers));
-			this.select(next >= 0 ? next : this.items.findIndex(v => !ready(v, this.answers)));
+			if (next >= 0) return this.select(next);
+			for (let offset = 1; offset < this.entries.length; offset++) {
+				const entry = this.entries[(current + offset) % this.entries.length];
+				if (entry?.items.some(item => !ready(item, this.answers))) return this.switchEntry(entry);
+			}
+			this.select(this.items.findIndex(v => !ready(v, this.answers)));
 		});
 		this.message();
 		const grid = root.createDiv({ cls: 'acl-quiz-grid' });
 		const original = grid.createDiv({ cls: 'acl-quiz-source' });
-		original.createEl('strong', { text: t('原文', 'Source') });
+		original.createEl('strong', { text: q.figure ? t('图文题 · 原页可核对和裁剪', 'Illustrated item · check original below') : this.recognitionMode === 'full' ? t('AI 转录', 'AI transcript') : t('原文', 'Source') });
 		original.createEl('pre', { text: q.source });
 		const editor = grid.createDiv();
 		const footer = root.createDiv({ cls: 'acl-quiz-line' });
-		footer.createSpan({ cls: 'setting-item-description', text: this.file
-			? t('新建笔记 · ', 'Create note · ') + this.file.name.replace(/\.[^.]+$/u, '.md')
-			: t('将替换原选区', 'Replace selection') });
+		const file = this.quizFiles[0];
+		const destination = this.entries.length
+			? this.combined ? t('合并为 · ', 'Combine into · ') + this.noteName.trim().replace(/\.md$/iu, '') + '.md'
+				: t('分别新建笔记 · ', 'Separate notes · ') + this.entries.length
+			: file ? t('新建笔记 · ', 'Create note · ') + file.name.replace(/\.[^.]+$/u, '.md') : t('将替换原选区', 'Replace selection');
+		footer.createSpan({ cls: 'setting-item-description', text: destination });
 		button(footer, t('放弃', 'Discard'), () => this.close());
-		const save = button(footer, t('确认写入', 'Save'), () => void this.task(async () => {
-			const source = this.file?.name ?? this.selection;
-			if (!source) return;
-			this.progress(t('正在写入…', 'Saving…'));
-			const file = await writeQuiz(this.app, this.items, this.answers, this.doc.images, source, this.abort.signal, this.zh);
-			this.close();
-			new Notice(t('已整理题目 · ', 'Questions saved · ') + this.items.length);
-			if (file) await this.app.workspace.getLeaf(false).openFile(file);
-		}), true);
+		const save = button(footer, t('确认写入', 'Save'), () => void this.task(() => this.saveNotes()), true);
 		const status = editor.createDiv({ cls: 'acl-quiz-status' });
 		const update = () => {
-			const count = this.items.filter(v => !ready(v, this.answers)).length;
+			let count = this.items.filter(v => !ready(v, this.answers)).length;
+			if (picker) {
+				count = 0;
+				for (const [i, entry] of this.entries.entries()) {
+					const missing = entry.items.filter(v => !ready(v, this.answers)).length;
+					count += missing;
+					picker.options[i]?.setText((i + 1) + '. ' + entry.name + ' · ' + entry.items.length + (missing ? ' ⚠ ' + missing : ''));
+				}
+			}
 			pending.setText(t('待检查 ', 'Review ') + count);
 			pending.disabled = !count;
 			save.disabled = !!count;
@@ -288,8 +673,8 @@ export class QuizModal extends Modal {
 			this.thumbnails(editor, q.explanation);
 		}
 		this.pictures(q, original);
-		if (this.prefs.quizAI && !q.manualOnly) {
-			field(editor, t('切换模型 ID（选填）', 'Override model ID'), this.model, v => { this.model = v.trim(); });
+		if (this.recognitionMode !== 'local' && !q.manualOnly) {
+			this.effortPicker(editor);
 			const ai = editor.createDiv({ cls: 'acl-quiz-line' });
 			button(ai, t('AI 重新识别', 'AI recognize'), () => void this.task(() => this.ai({ ...q, review: true })));
 			if (this.answers) button(ai, t('AI 补全缺项', 'Fill missing fields'), () => {
@@ -340,15 +725,15 @@ export class QuizModal extends Modal {
 		const t = this.t;
 		const urls = new Map<string, string>();
 		const page = this.cropPage < 0 ? q.page : this.cropPage;
-		if (page !== undefined && this.doc.pages[page]) {
+		if (page !== undefined && this.quizDocument.pages[page]) {
 			const select = parent.createEl('select');
-			this.doc.pages.forEach((_, i) => select.createEl('option', { text: t('原始页 ', 'Page ') + (i + 1) }));
+			this.quizDocument.pages.forEach((_, i) => select.createEl('option', { text: t('原始页 ', 'Page ') + (i + 1) }));
 			select.selectedIndex = page;
 			select.onchange = () => { this.cropPage = select.selectedIndex; this.preview(); };
-			urls.set('', this.doc.pages[page]);
+			urls.set('', this.quizDocument.pages[page]);
 		}
 		for (const id of quizImages(q.source + '\n' + quizText(q))) {
-			const image = this.doc.images[id];
+			const image = this.quizDocument.images[id];
 			if (image) urls.set('⟦img:' + id + '⟧', image.url);
 		}
 		for (const [token, url] of urls) {
@@ -414,7 +799,7 @@ export class QuizModal extends Modal {
 					new Notice(t('请先框选题图。', 'Select a region first.'));
 					return;
 				}
-				const value = cropped && rect ? this.doc.add(cropImage(img, ...rect)) : token;
+				const value = cropped && rect ? this.quizDocument.add(cropImage(img, ...rect)) : token;
 				detach();
 				const i = fieldSelect.selectedIndex - 1;
 				if (i < 0) target.stem = (target.stem + ' ' + value).trim();
@@ -431,7 +816,7 @@ export class QuizModal extends Modal {
 				const region = cropImage(img, ...rect);
 				void this.task(async () => {
 					this.progress('OCR');
-					const lines = await this.doc.recognize(region);
+					const lines = await this.quizDocument.recognize(region);
 					const parsed = parseQuiz(lines.map(line => line.text).join('\n'), this.answers, page);
 					const result = parsed[0];
 					if (parsed.length !== 1 || !result || malformed(result)) {
@@ -446,7 +831,8 @@ export class QuizModal extends Modal {
 
 	override onClose(): void {
 		this.abort.abort();
-		this.doc.close();
+		for (const entry of this.entries) entry.doc.close();
+		this.quizDocument.close();
 		this.contentEl.empty();
 	}
 }

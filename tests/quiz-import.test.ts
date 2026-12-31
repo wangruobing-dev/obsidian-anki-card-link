@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { parseCards } from '../src/core/card-parser';
 import { formatQuiz, normalizeAnswer, parseQuiz, parseQuizPages, ready, type QuizItem } from '../src/core/quiz-import';
-import { applyQuizResponse, completeQuiz, quizConfig } from '../src/services/quiz-ai';
+import { applyQuizResponse, completeQuiz, listQuizModels, probeQuizModel, quizConfig, recognizeQuiz } from '../src/services/quiz-ai';
 import { DEFAULT_SETTINGS } from '../src/settings';
 
 const exam = '1. 偶数是（ ）\nA. 3 B. 4 C. 5 D. 7\n答案：B\n解析：4 是偶数。\n\n2、选出奇数【AC】\n- A. 1\n- B. 2\n- C. 3\n【解析】奇数。';
@@ -12,6 +12,36 @@ const sample = (): QuizItem => {
 };
 
 describe('quiz import', () => {
+	it.each([[200, 'Red.', 'ok'], [200, 'blue', 'mismatch'], [401, 'red', 'HTTP 401']] as const)(
+		'checks multimodal replies for %s %s', async (status, content, expected) => {
+			const result = await probeQuizModel('https://example.org/v1/', 'test', 'chosen', 'high', req => {
+				expect(req.body).toContain('"reasoning_effort":"high"');
+				expect(req.url).toBe('https://example.org/v1/chat/completions');
+				expect(req.headers?.Authorization).toBe('Bearer test');
+				expect(req.body).toContain('"model":"chosen"');
+				expect(req.body).toContain('data:image/png;base64,');
+				return Promise.resolve({ status, text: JSON.stringify({ choices: [{ message: { content } }] }) });
+			});
+			expect(result).toBe(expected);
+		});
+	it('loads authenticated models with a version fallback and removes duplicates', async () => {
+		const urls: string[] = [];
+		const ids = await listQuizModels('https://example.org/', 'test', req => {
+			urls.push(req.url);
+			expect(req.headers?.Authorization).toBe('Bearer test');
+			return Promise.resolve(urls.length === 1 ? { status: 404, text: '' } :
+				{ status: 200, text: '{"data":[{"id":"b"},{"id":"a"},{"id":"b"},{}]}' });
+		});
+		expect(urls).toEqual(['https://example.org/models', 'https://example.org/v1/models']);
+		expect(ids).toEqual(['a', 'b']);
+	});
+	it('rejects insecure remote endpoints and stops on invalid credentials', async () => {
+		await expect(listQuizModels('http://example.org', 'test')).rejects.toThrow('HTTPS');
+		await expect(listQuizModels('https://example.org/v1/chat/completions', 'test', req => {
+			expect(req.url).toBe('https://example.org/v1/models');
+			return Promise.resolve({ status: 401, text: '' });
+		})).rejects.toThrow('401');
+	});
 	it('retains an Obsidian block target at the end of a stem with a figure', () => {
 		const items = parseQuiz('#### 04 · 【例4】 ^5ce391\n⟦img:0⟧\n- a\n- b', false);
 		expect(formatQuiz(items, false)).toContain('04 · 【例4】 ⟦img:0⟧【】 ^5ce391\n- a');
@@ -57,7 +87,7 @@ describe('quiz import', () => {
 	});
 });
 
-const config = { endpoint: 'https://example.org/v1', key: 'test', model: 'text', vision: 'vision' };
+const config = { endpoint: 'https://example.org/v1', key: 'test', model: 'multi' };
 const reply = (data: unknown) => ({ status: 200, text: JSON.stringify({ choices: [{ message: { content: JSON.stringify(data) } }] }) });
 const signal = new AbortController().signal;
 
@@ -95,8 +125,9 @@ describe('quiz AI', () => {
 		const item = { ...sample(), stem: '图 ⟦img:1⟧', answer: '', explanation: '', review: true, source: 'private source' };
 		const result = await completeQuiz(item, false, [{ url: 'data:image/png;base64,private' }, { url: 'data:image/png;base64,ok' }],
 			config, signal, () => undefined, '', req => {
-				expect(req.body).toContain('"model":"vision"');
-				expect(req.body).not.toContain('private');
+				expect(req.body).toContain('"model":"multi"');
+				expect(req.body).not.toContain('reasoning_effort');
+			expect(req.body).not.toContain('private');
 				expect(req.body).toContain('base64,ok');
 				return Promise.resolve(reply({ stem: item.stem, options: item.options, answer: 'B', explanation: 'x' }));
 			}, () => Promise.resolve());
@@ -109,10 +140,52 @@ describe('quiz AI', () => {
 			() => Promise.resolve(reply({})), () => Promise.resolve())).rejects.toThrow();
 		expect(attempts).toEqual([0, 1, 2, 3]);
 		expect(q.explanation).toBe('');
-		const result = await completeQuiz(q, true, [], config, signal, () => undefined, 'alt', req => {
+		const result = await completeQuiz(q, true, [], { ...config, effort: 'none' }, signal, () => undefined, 'alt', req => {
+			expect(req.body).toContain('"reasoning_effort":"none"');
 			expect(req.body).toContain('"model":"alt"');
 			return Promise.resolve(reply({ explanation: 'fixed' }));
 		});
 		expect(ready(result, true)).toBe(true);
+	});
+});
+
+describe('full AI recognition', () => {
+	const pdf = { text: '', images: [], pages: Array<string>(5).fill('data:image/jpeg;base64,abc') };
+	const question = { stem: '1. 测试', options: ['甲', '乙'], page: 1, answer: 'A', explanation: '分析' };
+	const response = (questions: unknown[], keys = {}) => Promise.resolve({ status: 200,
+		text: JSON.stringify({ choices: [{ message: { content: JSON.stringify({ questions, keys }) } }] }) });
+	const progress = () => undefined;
+	it('groups pages with lookahead and flags conflicting end keys', async () => {
+		let batch = 0;
+		const rows = await recognizeQuiz(pdf, true, config, new AbortController().signal, progress, req => {
+			expect((typeof req.body === 'string' ? req.body : '').match(/data:image/gu)).toHaveLength(batch ? 1 : 5);
+			return batch++ ? response([], { 1: 'B' }) : response([question]);
+		});
+		expect(rows).toMatchObject([{ page: 0, stem: '1、测试', answer: 'B', review: true }]);
+	});
+	it('uses AI on raw text without local segmentation and strips answers in practice mode', async () => {
+		const rows = await recognizeQuiz({ text: 'raw', images: [], pages: [] }, false, config, new AbortController().signal, progress,
+			req => { expect(req.body).toContain('raw'); return response([question]); });
+		expect(rows).toMatchObject([{ answer: '', explanation: '' }]);
+	});
+	it('detects skipped numbers and duplicates', async () => {
+		const input = { ...pdf, pages: pdf.pages.slice(0, 1) };
+		const signal = new AbortController().signal;
+		const rows = await recognizeQuiz(input, false, config, signal, progress, () => response([question, question]));
+		expect(rows.every(row => row.review)).toBe(true);
+		await expect(recognizeQuiz({ ...input, pageHints: ['1. 一\n2. 二\n3. 三'] }, false, config, signal, progress,
+			() => response([question]))).rejects.toThrow('2, 3');
+	});
+	it('stops immediately on invalid credentials and does not expose the response', async () => {
+		let calls = 0;
+		await expect(recognizeQuiz(pdf, true, config, new AbortController().signal, progress, () => {
+			calls++;
+			return Promise.resolve({ status: 401, text: 'secret' });
+		})).rejects.toThrow('HTTP 401');
+		expect(calls).toBe(1);
+	});
+	it('matches the first numbered answer after a title and instructions', () => {
+		const rows = parseQuizPages(['试卷\n请选择\n1. 题目\nA. 甲\nB. 乙', '参考答案\n1.B'], true);
+		expect(rows).toMatchObject([{ stem: '1、题目', answer: 'B' }]);
 	});
 });

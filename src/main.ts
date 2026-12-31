@@ -230,7 +230,15 @@ export default class AnkiCardLinkPlugin extends Plugin {
 		this.addPaletteCommand({
 			id: 'organize-quiz',
 			name: this.settings.language === 'zh-CN' ? '整理为选择题' : 'Organize multiple-choice questions',
-			callback: () => new QuizModal(this.app, this.settings, this.app.workspace.getActiveViewOfType(MarkdownView)).open(),
+			callback: () => {
+				try {
+					new QuizModal(this.app, this.settings, this.app.workspace.getActiveViewOfType(MarkdownView)).open();
+					this.debug('Quiz dialog opened.');
+				} catch (error) {
+					this.debug('Quiz dialog failed to open.', error);
+					new Notice(this.settings.language === 'zh-CN' ? '无法打开选择题窗口，请查看调试日志。' : 'Cannot open quiz dialog. Check debug logs.');
+				}
+			},
 		});
 		this.addPaletteCommand({
 			id: 'block-backlinks',

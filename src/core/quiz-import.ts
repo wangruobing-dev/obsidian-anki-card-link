@@ -7,6 +7,7 @@ export interface QuizItem {
 	page?: number;
 	region?: string;
 	manualOnly?: boolean;
+	figure?: boolean;
 	editedAnswer?: boolean;
 	review: boolean;
 	ai: string[];
@@ -76,6 +77,10 @@ export function parseQuizPages(pages: string[], answers: boolean): QuizItem[] {
 			if (data) readingKeys = false;
 			body.push(raw);
 		}
+		// Discard a document title and instructions only before a clear numbered first question.
+		const start = body.findIndex(line => question.test(line.trim()));
+		if (!index && start > 0 && !body.slice(0, start).some(line => option.test(line.trim()) || line.includes('⟦img:'))
+			&& body.slice(start + 1).some(line => option.test(line.trim()))) body.splice(0, start);
 		const batch = parseQuiz(body.join('\n'), answers, index);
 		const previous = items.at(-1), continuation = batch[0];
 		if (previous && continuation && !continuation.stem && continuation.options.length
@@ -183,7 +188,9 @@ export function formatQuiz(items: QuizItem[], answers: boolean): string {
 		const block = /\s+\^[a-zA-Z0-9-]+(?=\s|$)/u.exec(original)?.[0] ?? '';
 		const stem = block ? original.replace(block, '') : original;
 		const key = answers ? normalizeAnswer(item.answer) : '';
-		return [stem + '【' + key + '】' + block, ...item.options.map(v => '- ' + single(v)), '',
+		const figure = item.figure ? /⟦img:\d+⟧$/u.exec(stem)?.[0] : undefined;
+		const front = (figure ? stem.slice(0, -figure.length) : stem) + '【' + key + '】' + block + (figure ? '<br>' + figure : '');
+		return [front, ...item.options.map(v => '- ' + single(v)), '',
 			'【解析】' + (answers ? item.explanation.trim() : '')].join('\n');
 	}).join('\n\n---\n\n');
 }
