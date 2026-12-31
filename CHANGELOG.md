@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 1.11.0 - 2026-12-31
+
+- Organize multiple-choice questions from a selection or from PDF, DOCX, TXT and Markdown files, with Smart, Full AI and Local only recognition, bundled English and Simplified Chinese OCR, figure-reasoning cropping, multi-file preview editing, per-item retry, and combined or separate notes.
+- Replace the AI profile list with collapsible provider cards. Configure a base URL, Obsidian secret reference and API protocol once per provider, add several models by automatic fetch or manually, and choose a default chat model from a provider-grouped dropdown.
+- Add per-model reasoning styles and default effort: OpenAI (model default, off, low, medium, high, extra high, Max), DeepSeek (model default, off, low, high, Max, detected automatically for `api.deepseek.com`), Gemini thinking budget and Anthropic adaptive + effort. The retired `minimal` level folds into low.
+- Add per-model and whole-provider connectivity tests that report progress, pass and fail counts, response time and failure reasons.
+- Simplify the import dialog to Recognition mode, model and reasoning effort. Temporary overrides do not change global defaults, and non-reasoning models or Local only hide inapplicable controls.
+- Import Excel question banks (`.xlsx`, `.xls`, `.csv`) alone or mixed with PDF, Word and Markdown files: multiple worksheets, automatic header detection across varied column names and orders, merged cells, single-choice, multiple-choice and true/false questions, separate or combined option cells, embedded image extraction and mapping, a worksheet picker, manual column mapping with data preview, batched progress with cancel and retry, and merged or per-sheet notes.
+- Customize the command palette by hiding individual commands, and open block backlinks by clicking a block ID in editing mode.
+- Show card progress for single-card, selection and folder syncs, and keep note embeds as plain text in Feishu publications.
 
 ## 1.10.0 - 2026-12-29
 

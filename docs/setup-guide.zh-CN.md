@@ -22,6 +22,8 @@
 - `main.js`
 - `manifest.json`
 - `styles.css`
+- `versions.json`
+- `word-export-runtime.cjs`（导出 Word 时需要）
 
 在目标 Vault 中创建：
 
@@ -29,7 +31,7 @@
 <Vault>/.obsidian/plugins/anki-card-link/
 ```
 
-把三个文件放进去，重新加载 Obsidian，然后进入 **设置 → 第三方插件**，启用 **Anki Card Link**。
+把这些文件放进去，重新加载 Obsidian，然后进入 **设置 → 第三方插件**，启用 **Anki Card Link**。
 
 ## 三、安装 AnkiConnect
 

@@ -18,21 +18,41 @@ Version 1.6.3 adds a configurable vault-name prefix to folder-mapped Anki decks,
 
 Version 1.6.5 adds optional editor review masks and fixes images in reading-mode choice explanations.
 
+Version 1.11.0 adds Excel question-bank import (XLSX, XLS and CSV with multiple worksheets, embedded images and manual column mapping), collapsible provider cards with multi-model management, a provider-grouped default model and a simplified import dialog, and aligns reasoning effort levels with current OpenAI and DeepSeek models.
+
 ## Organize multiple-choice questions
 
-Select questions in editing mode or prepare a PDF, DOCX, TXT or Markdown file. Run **Organize multiple-choice questions** from the command palette. Include referenced local images when selecting an external Markdown file. Convert legacy Word documents to DOCX first. This creates Markdown without connecting to Anki.
+For illustrated PDF examples marked with 【例】 or 【例1】, the importer separates the diagram and horizontal choices using whitespace, borders and option labels. Text choices stay editable. Full AI links the original crops by page and example ID. Check model-proposed crops and review scans, columns and page breaks for missing content.
+
+Select questions in editing mode or prepare one or more PDF, DOCX, TXT, Markdown, XLSX, XLS or CSV files. Run **Organize multiple-choice questions** from the command palette. Include referenced local images when selecting an external Markdown file. Convert legacy Word documents to DOCX first. This creates Markdown without connecting to Anki.
+
+The import dialog keeps only three controls: **Recognition mode**, **Model** and **Reasoning effort**. The model dropdown groups choices by provider; picking a model switches its provider automatically. It starts from the default model and reasoning effort configured in settings, and a session override never changes the global defaults. Non-reasoning models hide reasoning effort, and Local only hides every AI control.
+
+Multi-select documents to create one named note with level-one headings (default) or a separate note per file. Headings use filenames without extensions in list order. Duplicate headings and existing note names get numeric suffixes. Each document is processed independently. Switch files in preview or jump to pending questions across files. Retry failed files or skip them explicitly before saving.
 
 **Practice without answers** leaves the answer marker `【】` and explanation label `【解析】` empty. **With answers and explanations** keeps source answers and explanations, requesting only missing fields. All retained questions must have valid answers and explanations in this mode.
 
 Use 2–7 options in A–G order. Mark keys with `Answer: B` and explanations with `Explanation: ...`. A numbered answer key such as `1.B 2.AC` can follow an **Answer key** heading. Bundled English and Simplified Chinese OCR handles scans locally. Check columns, page breaks, tables and formulas manually. Split large PDFs if memory is limited.
 
+**Excel question banks**: import `.xlsx`, `.xls` (BIFF8) and `.csv` (UTF-8 or GB18030), alone or mixed with PDF, DOCX and Markdown files. Workbooks may contain several worksheets; pick the sheets to import. Headers for number, type, stem, options A–H, answer and explanation are detected automatically across varied header names, column orders, merged cells, blank rows, multi-line text, single-choice, multiple-choice and true/false questions, with options either in separate columns or combined in one cell. When headers are not confident, a column-mapping dialog with a data preview lets you choose columns and the start row. Embedded images are extracted and attached to the question, option or explanation they belong to. Legacy `.xls` files cannot expose embedded images; save as `.xlsx` and import again. Standard sheets are parsed locally and only call AI when needed; large banks are processed in visible batches that can be cancelled and retried. Output uses the same Markdown format, compatible with Anki sync and answer masks. Choose one merged note with file-name level-one headings or separate notes per sheet. In practice mode existing answers are withheld.
+
 Review, edit, split, merge, reorder, remove and reread individual questions. Drag to crop a picture, choose its destination and click **Assign**. Saving resolves tokens such as `⟦img:0⟧` to image references. Source labels appear only in preview. Saving replaces the selection or creates a new note with a numeric suffix on conflict. Closing discards unfinished work.
 
 ### Optional cloud AI
 
-Under **Settings → Anki Card Link → Question import · AI settings**, choose a preset or an OpenAI Chat Completions compatible base URL, select an Obsidian secret and enter model IDs. Use a vision-capable model for images. Reselect the secret after changing endpoints.
+Under **Settings → Anki Card Link → Question import · AI settings**, providers appear as collapsible cards that can be added, edited and deleted. Each card shows the provider name, base URL and number of added models; expanding it configures the API address, secret (stored in Obsidian's secret storage and shown only as a reference) and API protocol. After an address and secret are entered, available models load automatically so several can be added at once; model IDs can also be entered manually. Models of one provider share its address, secret and protocol.
 
-AI is off by default. When enabled, both modes automatically send unclear questions and relevant images to the provider without per-item prompts. Answer mode also sends questions with missing answers or explanations. Requests and retries may incur charges. Up to three retries follow an initial failure. Invalid credentials and certain configuration errors stop retries early. Complete missing fields manually or retry with another model.
+Each model has a display name, actual model ID, enabled state, reasoning style and default reasoning effort. Reasoning styles cover non-reasoning models (no extra parameters), OpenAI reasoning effort (model default, off, low, medium, high, extra high, Max), DeepSeek reasoning_effort (model default, off, low, high, Max), Gemini thinking budget and Anthropic adaptive + effort. Official `api.deepseek.com` models switch to the DeepSeek style automatically, and legacy `minimal` values fold into low. Test a single model from the list, or run a connectivity test over all enabled models of a provider; the dialog reports progress, success and failure counts, response time and failure reasons.
+
+Below the provider list, **Default chat model** is a native dropdown grouped by provider that lists only added and enabled models, so identically named models stay distinguishable by provider. Selecting one uses that provider's address, secret, protocol and reasoning settings. Legacy provider, model and reasoning settings migrate automatically without losing stored data or secret references.
+
+The Gemini preset uses the OpenAI-compatible endpoint. The Anthropic preset uses Messages. Gateways can ignore or reject parameters. The image test only checks the sample response. The model and reasoning effort can be overridden for the current import window only; global settings stay unchanged.
+
+Cloud AI is off by default. When enabled, choose a recognition mode before import. Calls and retries may incur charges.
+
+- **Smart** (default with cloud enabled) parses locally and sends unclear or incomplete questions and related images for repair or completion, with up to three retries. Review unsegmented pages manually or choose Full AI.
+- **Full AI** sends the entire selection or document and related images. PDFs include page images and text in batches of four with one optional lookahead page and up to one retry. Even practice mode sends source answer pages. Check counts and answers and crop figures from the original pages as needed.
+- **Local only** uses bundled CMaps, text parsing and OCR without cloud calls. Complete missing answers manually.
 
 ## Feedback and contact
 
@@ -284,7 +304,7 @@ Do not render `{{ObsidianURI}}` directly because that exposes the full URI, path
 
 ## Installation and development
 
-Copy `main.js`, `manifest.json`, and `styles.css` from a release into `<vault>/.obsidian/plugins/anki-card-link/`, reload Obsidian, and enable the plugin.
+Copy `main.js`, `manifest.json`, `styles.css`, `versions.json`, and `word-export-runtime.cjs` from a release into `<vault>/.obsidian/plugins/anki-card-link/`, reload Obsidian, and enable the plugin. `word-export-runtime.cjs` is required for Word export.
 
 ```bash
 npm install
@@ -292,6 +312,15 @@ npm run lint
 npm test
 npm run build
 ```
+
+Extra regression scripts (not part of `npm test`):
+
+```bash
+node scripts/pdf-regression.mjs     # runs the real PDF pipeline in headless Edge: 15道选择题.pdf (15 questions) and 理论讲练-判断1.pdf (17 figure-reasoning questions)
+node scripts/word-export-smoke.mjs  # after npm run build; requires word-export-runtime.cjs by absolute path and checks real word/media/* inside the DOCX
+```
+
+Fixtures under `test-data/` are generated by `python scripts/make-quiz-fixtures.py` and used by the automated tests.
 
 Complete [`docs/manual-test-checklist.md`](docs/manual-test-checklist.md) before publishing. MIT licensed.
 

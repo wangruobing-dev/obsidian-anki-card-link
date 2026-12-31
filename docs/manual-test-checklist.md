@@ -191,3 +191,20 @@ Status: automated coverage is available; the following checks in the real Anki i
 - [ ] With both single-card and whole-file sync, new Basic, single-choice, and multiple-choice fronts show the question without an extra filename heading. The title field still contains the Vault-relative path without `.md`.
 - [ ] Resync existing Basic and Choice cards: the old automatic heading disappears, source-authored headings remain, and note/card IDs and review history are retained. A subsequent identical sync reports no changes.
 - [ ] Cloze content still starts with its automatically added filename heading.
+
+## Multiple-choice import, AI providers and Excel banks
+
+Status: automated coverage is available; the following checks in the real Obsidian window have not yet been performed for this change.
+
+- [ ] Provider cards under **Settings → Anki Card Link → Question import · AI settings** collapse and expand, show the provider name, base URL and model counts, and support add, edit and confirmed delete.
+- [ ] A provider stores one API URL, Obsidian secret reference and protocol for several models. Filling the URL and key fetches models automatically, the picker adds several at once, and manual model IDs can be added too. `data.json` keeps only secret references, never raw keys.
+- [ ] Each model edits its display name, calling ID, enabled state, reasoning style and default effort. Non-reasoning models show only model default; switching protocol resets incompatible styles and efforts.
+- [ ] OpenAI style offers model default, off, low, medium, high, extra high and Max. Models on `api.deepseek.com` use the DeepSeek style with model default, off, low, high and Max; legacy `minimal` values load as low, and existing providers and models migrate without losing endpoints or secret references.
+- [ ] The default chat model dropdown groups enabled models by provider, keeps same-name models distinguishable, and selecting one applies its provider, URL, secret, protocol and reasoning settings.
+- [ ] Per-model and whole-provider connectivity tests show progress, pass and fail counts, latency and failure reasons; a wrong key reports HTTP 401 without exposing the key.
+- [ ] The import dialog shows only Recognition mode, model and reasoning effort. Choosing a model switches provider automatically; non-reasoning models hide effort, Local only hides every AI control, and temporary changes do not alter global defaults.
+- [ ] XLSX and XLS banks import multiple worksheets with a worksheet picker, standard headers are detected across column names and orders, and non-standard sheets open manual column mapping with a data preview before import.
+- [ ] Excel import handles merged cells, blank rows, multi-line text, single-choice, multiple-choice and true/false questions, separate or combined option cells, and A–H option columns. Embedded images are extracted onto the matching stem, option or explanation.
+- [ ] `.csv` banks load in UTF-8 and GB18030; legacy `.xls` imports cell data and warns that embedded images require `.xlsx`.
+- [ ] Excel, PDF, DOCX and Markdown files can be mixed in one import; large banks show progress and can be cancelled or retried; output works with merged notes (file-name level-one headings) and separate notes, practice mode withholds answers, and saved notes sync to Anki and support reading-mode masks.
+- [ ] `node scripts/pdf-regression.mjs` reports 15 answered questions for `15道选择题.pdf` and 17 figure-reasoning questions for `理论讲练-判断1.pdf`; `node scripts/word-export-smoke.mjs` after a build finds real `word/media/*` inside the generated DOCX.

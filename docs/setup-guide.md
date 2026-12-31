@@ -17,11 +17,13 @@ Desktop synchronization requires Anki Desktop to be running. Content synchroniza
 
 ## 2. Install the Obsidian plugin
 
-Download these three files from a matching GitHub Release:
+Download these files from a matching GitHub Release:
 
 - `main.js`
 - `manifest.json`
 - `styles.css`
+- `versions.json`
+- `word-export-runtime.cjs` (needed for Word export)
 
 Create the following directory inside the target Vault and copy the files into it:
 
