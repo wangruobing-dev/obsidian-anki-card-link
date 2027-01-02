@@ -18,14 +18,21 @@ export function captureSelection(view: MarkdownView | null): QuizSelection | und
 	return undefined;
 }
 
+export interface QuizAppend {
+	view: MarkdownView;
+	file: TFile;
+	append: true;
+}
+
 export interface QuizGroup {
+	file?: File;
 	name: string;
 	items: QuizItem[];
 	images: QuizImage[];
 }
 
 export interface QuizNote {
-	source: QuizSelection | string;
+	source: QuizSelection | QuizAppend | string;
 	text: string;
 	images: QuizImage[];
 }
@@ -36,13 +43,13 @@ function stripExtension(name: string): string {
 	return name.replace(EXTENSION, '');
 }
 
-export function planQuizNotes(groups: QuizGroup[], answers: boolean, combined: string | undefined, zh: boolean): QuizNote[] {
+export function planQuizNotes(groups: QuizGroup[], answers: boolean, combined: string | QuizAppend | undefined, zh: boolean): QuizNote[] {
 	if (!groups.length || groups.some(g => !g.items.length || g.items.some(item => !ready(item, answers)))) {
 		throw Error(zh ? '请先完成检查' : 'Review unfinished');
 	}
 	const images: QuizImage[] = [];
 	const used = new Set<string>();
-	const notes = groups.map(group => {
+	const notes = groups.map((group, index) => {
 		const text = formatQuiz(group.items, answers);
 		for (const id of quizImages(text)) {
 			if (!group.images[id]) throw Error(group.name + (zh ? ' · 找不到题图 ' : ' · Missing image ') + id);
@@ -50,17 +57,33 @@ export function planQuizNotes(groups: QuizGroup[], answers: boolean, combined: s
 		if (combined === undefined) return { source: group.name, text, images: group.images };
 		const offset = images.length;
 		for (const image of group.images) images.push(image);
-		const title = stripExtension(group.name).replace(/[\r\n⟦⟧]/gu, ' ').trim() || 'Quiz';
+		const file = typeof combined === 'object' ? group.file : undefined;
+		const title = stripExtension(file?.name ?? group.name).replace(/[\r\n⟦⟧]/gu, ' ').trim() || 'Quiz';
 		let heading = title;
-		for (let n = 2; used.has(heading); n++) heading = title + ' (' + n + ')';
-		used.add(heading);
+		let prefix = '';
+		if (!file || groups[index - 1]?.file !== file) {
+			for (let n = 2; used.has(heading); n++) heading = title + ' (' + n + ')';
+			used.add(heading);
+			prefix = '# ' + heading + '\n\n';
+		}
+		if (file && group.name.startsWith(file.name + ' · ')) {
+			prefix += '## ' + group.name.slice(file.name.length + 3).replace(/[\r\n⟦⟧]/gu, ' ') + '\n\n';
+		}
 		const body = text.replace(picture, (_, id: string) => '⟦img:' + (offset + Number(id)) + '⟧');
-		return { source: group.name, text: '# ' + heading + '\n\n' + body, images };
+		return { source: group.name, text: prefix + body, images };
 	});
 	if (combined === undefined) return notes;
+	const text = notes.map(note => note.text).join('\n\n---\n\n');
+	if (typeof combined !== 'string') return [{ source: combined, text, images }];
 	const name = combined.trim().replace(/\.md$/iu, '').trim();
 	if (!name) throw Error(zh ? '请填写合并笔记名称' : 'Enter a note name');
-	return [{ source: name + '.md', text: notes.map(note => note.text).join('\n\n---\n\n'), images }];
+	return [{ source: name + '.md', text, images }];
+}
+
+export function quizSuffix(existing: string, text: string): string {
+	const separator = existing.trim() && !/(?:^|\n)---\s*$/u.test(existing) ? '---\n\n' : '';
+	const gap = !existing || existing.endsWith('\n\n') ? '' : existing.endsWith('\n') ? '\n' : '\n\n';
+	return gap + separator + text + '\n';
 }
 
 export async function writeQuiz(app: App, note: QuizNote, signal: AbortSignal, zh: boolean): Promise<TFile | undefined> {
@@ -68,8 +91,15 @@ export async function writeQuiz(app: App, note: QuizNote, signal: AbortSignal, z
 	const { fileManager, vault } = app;
 	const check = () => {
 		signal.throwIfAborted();
-		if (typeof source !== 'string' && (source.view.file !== source.file || source.view.getMode() !== 'source'
-			|| source.view.editor.getRange(source.from, source.to) !== source.text)) {
+		if (typeof source === 'string') return;
+		if ('append' in source) {
+			if (source.view.file !== source.file || vault.getAbstractFileByPath(source.file.path) !== source.file) {
+				throw Error(zh ? '目标笔记已切换或删除，请重新整理。' : 'Target note changed or deleted. Start again.');
+			}
+			return;
+		}
+		if (source.view.file !== source.file || source.view.getMode() !== 'source'
+			|| source.view.editor.getRange(source.from, source.to) !== source.text) {
 			throw Error(zh ? '原选区已变化，请重新整理。' : 'Selection changed. Start again.');
 		}
 	};
@@ -109,6 +139,19 @@ export async function writeQuiz(app: App, note: QuizNote, signal: AbortSignal, z
 		check();
 		const result = text.replace(picture, (_, id: string) => links.get(Number(id)) ?? '');
 		if (typeof source === 'string') return await vault.create(path, result + '\n');
+		if ('append' in source) {
+			if (source.view.getMode() === 'source') {
+				const editor = source.view.editor;
+				const existing = editor.getValue();
+				editor.replaceRange(quizSuffix(existing, result), editor.offsetToPos(existing.length));
+			} else {
+				await vault.process(source.file, existing => {
+					check();
+					return existing + quizSuffix(existing, result);
+				});
+			}
+			return undefined;
+		}
 		source.view.editor.replaceRange(result + (source.text.endsWith('\n') ? '\n' : ''), source.from, source.to);
 		return undefined;
 	} catch (error) {

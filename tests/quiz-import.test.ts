@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { parseCards } from '../src/core/card-parser';
 import { formatQuiz, normalizeAnswer, parseQuiz, parseQuizPages, ready, type QuizItem } from '../src/core/quiz-import';
 import { applyQuizResponse, completeQuiz, listQuizModels, probeQuizModel, quizConfig, recognizeQuiz } from '../src/services/quiz-ai';
@@ -187,5 +187,30 @@ describe('full AI recognition', () => {
 	it('matches the first numbered answer after a title and instructions', () => {
 		const rows = parseQuizPages(['试卷\n请选择\n1. 题目\nA. 甲\nB. 乙', '参考答案\n1.B'], true);
 		expect(rows).toMatchObject([{ stem: '1、题目', answer: 'B' }]);
+	});
+});
+
+describe('PDF AI repair', () => {
+	it('sends the question block with its continuation and logs only metadata', async () => {
+		const log = vi.spyOn(console, 'debug').mockImplementation(() => undefined);
+		try {
+			const item = { ...sample(), page: 11, figure: true, review: true, source: '跨页原文\nD. 续文', stem: '分类⟦img:0⟧' };
+			await completeQuiz(item, false, [{ url: 'data:image/png;base64,secretImage' }],
+				{ ...config, debug: true, key: 'secretKey' }, signal, () => undefined, '', req => {
+					expect(req.body).toContain('D. 续文');
+					expect(req.body).toContain('secretImage');
+					return Promise.resolve(reply({ stem: item.stem, options: item.options }));
+				}, () => Promise.resolve());
+			const logs = JSON.stringify(log.mock.calls);
+			expect(logs).toContain('AI result');
+			expect(logs).not.toMatch(/secretKey|secretImage|跨页原文|续文|分类/u);
+		} finally {
+			log.mockRestore();
+		}
+	});
+	it('explains malformed option arrays', () => {
+		for (const options of [undefined, 'A', [], ['A', '']]) {
+			expect(() => applyQuizResponse(sample(), { options }, false, true)).toThrow('AI 未返回有效选项');
+		}
 	});
 });

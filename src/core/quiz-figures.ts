@@ -96,6 +96,39 @@ export function figureBoxes(ctx: CanvasRenderingContext2D, from: number, to: num
 const example = /^【(?:例题?|示例)\s*\d*】/u;
 const labels = /^AB(?:C(?:D(?:E(?:F(?:G)?)?)?)?)?$/u;
 const option = /^A[.．、)）:：]/u;
+const numberedFigures = /^[①-⑳\d\s（）()]+$/u;
+const choiceLine = /^[A-G][.．、)）:：]/u;
+
+// Only take an uninterrupted run of choices before the next question or section.
+export function continuationLength(rows: FigureRow[], next: FigureRow[]): number {
+	const start = rows.map(r => example.test(r.text.trim())).lastIndexOf(true);
+	if (start < 0) return 0;
+	const block = rows.slice(start);
+	if (block.some(r => labels.test(r.text.replace(/\s/gu, '')))) return 0;
+	const letters = (line: string) => [...line.matchAll(/(?:^|\s)([A-G])[.．、)）:：]/gu)].map(m => m[1]).join('');
+	let found = block.filter(r => choiceLine.test(r.text.trim())).map(r => letters(r.text.trim())).join('');
+	if (found && !choiceLine.test(block.at(-1)?.text.trim() ?? '')) return 0;
+	let i = 0;
+	if (!found) {
+		while (i < next.length && i < 4) {
+			const text = next[i]?.text.trim() ?? '';
+			if (choiceLine.test(text)) break;
+			if (example.test(text) || /^(?:第.+[章节篇]|\d+[、.]|[一二三四五六七八九十]+、|【|考点|解析|答案)/u.test(text)) return 0;
+			if (!numberedFigures.test(text) && /[）)。]$/u.test(block.at(-1)?.text.trim() ?? '')) return 0;
+			i++;
+		}
+	}
+	const first = i;
+	while (i < next.length) {
+		const text = next[i]?.text.trim() ?? '';
+		if (!choiceLine.test(text)) break;
+		found += letters(text);
+		if (!'ABCDEFG'.startsWith(found)) return 0;
+		i++;
+	}
+	return i > first && found.length >= 2 ? i : 0;
+}
+
 export function extractExamples(rows: FigureRow[], page: number, answers: boolean,
 	crop: (from: number, to: number, choices: number) => string[]): QuizItem[] {
 	const starts = rows.flatMap((r, i) => example.test(r.text.trim()) ? [i] : []);
@@ -104,18 +137,26 @@ export function extractExamples(rows: FigureRow[], page: number, answers: boolea
 		const block = rows.slice(start, starts[index + 1]);
 		const at = block.findIndex(r => option.test(r.text.trim()) || labels.test(r.text.replace(/\s/gu, '')));
 		const marker = block[at];
+		const label = marker?.text.replace(/\s/gu, '') ?? '';
+		const count = labels.test(label) ? label.length : 0;
+		const lines = marker ? block.slice(0, at) : [...block];
+		while (lines.length > 1 && numberedFigures.test(lines.at(-1)?.text.trim() ?? '')) lines.pop();
 		if (!marker || at < 1) {
 			const q = blankItem(block.map(r => r.text).join('\n'), page);
-			q.stem = block[0]?.text ?? '';
+			q.stem = lines.map(r => r.text.trim()).join('');
+			const end = lines.at(-1);
+			const numbers = block.at(-1);
+			if (end && numbers && lines.length < block.length) {
+				const token = crop(end.bottom, numbers.bottom, 0)[0];
+				if (token) {
+					q.stem += token;
+					q.figure = true;
+				}
+			}
 			q.review = true;
 			items.push(q);
 			continue;
 		}
-		const label = marker.text.replace(/\s/gu, '');
-		const count = labels.test(label) ? label.length : 0;
-		const lines = block.slice(0, at);
-		const last = lines.at(-1);
-		if (last && /^[①-⑳\d\s（）()]+$/u.test(last.text.trim())) lines.pop();
 		const end = lines.at(-1);
 		if (!end) continue;
 		const stem = lines.map(r => r.text.trim()).join('').replace(/[（(]\s*[）)]。?$/u, '');
@@ -123,7 +164,7 @@ export function extractExamples(rows: FigureRow[], page: number, answers: boolea
 		const options: string[] = [];
 		if (!count) {
 			for (const row of block.slice(at)) {
-				if (!/^[A-G][.．、)）:：]/u.test(row.text.trim())) break;
+				if (!choiceLine.test(row.text.trim())) break;
 				options.push(row.text.trim());
 			}
 		}
@@ -135,8 +176,8 @@ export function extractExamples(rows: FigureRow[], page: number, answers: boolea
 		}
 		if (tokens[0]) q.stem += tokens[0];
 		q.figure = !!tokens[0];
-		q.source = [q.stem, ...q.options.map((v, i) => String.fromCharCode(65 + i) + '. ' + v)].join('\n');
-		q.review ||= !tokens.length || block.slice(0, at + 1).some(r => r.weak) || (count > 0 && q.options.length !== count);
+		q.source = block.slice(0, at + Math.max(1, options.length)).map(r => r.text).join('\n');
+		q.review ||= !tokens.length || block.slice(0, at + Math.max(1, options.length)).some(r => r.weak) || (count > 0 && q.options.length !== count);
 		items.push(q);
 	}
 	return items;

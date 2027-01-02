@@ -1,4 +1,4 @@
-import { extractExamples, figureBoxes } from '../core/quiz-figures';
+import { continuationLength, extractExamples, figureBoxes } from '../core/quiz-figures';
 import { unzipSync } from 'fflate';
 import { loadPdfJs, type App } from 'obsidian';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
@@ -160,7 +160,18 @@ function pdfApi(value: unknown): value is { getDocument: (args: { data: Uint8Arr
 	return !!value && typeof value === 'object' && 'getDocument' in value && typeof value.getDocument === 'function';
 }
 
+function bodyRows(rows: Row[], height: number): Row[] {
+	return rows.filter(row => {
+		const text = row.text.trim();
+		if (row.top < height * 0.12 && /^第.{1,8}[篇章]\s*[\u4e00-\u9fff]+$/u.test(text)) return false;
+		if (row.top > height * 0.94 && /\.indd|20\d\d[/.-]\d{1,2}[/.-]\d{1,2}|\d\d:\d\d:\d\d/iu.test(text)) return false;
+		return !((row.top > height * 0.85 || row.bottom < height * 0.1) && /^[-—]?\s*\d{1,4}\s*[-—]?$/u.test(text));
+	});
+}
+
 export class QuizDocument {
+	constructor(private readonly debug = false) {}
+
 	readonly images: QuizImage[] = [];
 	readonly pages: string[] = [];
 	readonly pageHints: string[] = [];
@@ -221,6 +232,7 @@ export class QuizDocument {
 		const pdf = await api.getDocument({ data: bytes, isEvalSupported: false, CMapReaderFactory: QuizCMapReader, useWorkerFetch: false }).promise;
 		const texts: string[] = [];
 		const positions: Row[][] = [];
+		let pending: ((next: Row[]) => void) | undefined;
 		try {
 			for (let i = 1; i <= pdf.numPages; i++) {
 				progress('PDF ' + i + ' / ' + pdf.numPages);
@@ -247,16 +259,36 @@ export class QuizDocument {
 					}
 					if (!rows.length && !this.closed) progress('PDF ' + i + ' · OCR 未识别文字 / no text');
 				}
-				const extracted = extractExamples(rows, i - 1, answers, (from, to, count) =>
-					figureBoxes(canvasContext, from, to, count).map((box, n) => this.add(cropImage(canvas, box.x, box.y, box.w, box.h), undefined, n ? 100 : box.w / box.h < 1.6 ? 360 : 560)));
-				const useExamples = extracted.some(q => q.figure) || (extracted.length > 0 && rows.some(row => /^ABC[D-G]*$/u.test(row.text.replace(/\s/gu, ''))));
-				if (useExamples) this.examples.push(...extracted);
-				if (renderOnly) this.pageHints.push(rows.map(row => row.text).join('\n'));
-				else texts.push(useExamples ? '' : pageText(canvas, rows, value => this.add(value)));
-				positions.push(rows);
+				rows = bodyRows(rows, canvas.height);
+				if (pending) pending(rows);
+				pending = next => {
+					const length = continuationLength(rows, next);
+					const end = rows.at(-1)?.bottom ?? 0;
+					// Continued text belongs to the next page. Bound the crop by the last
+					// diagram labels on this page instead of using next-page coordinates.
+					const boundary = /[①-⑳]/u.test(rows.at(-1)?.text ?? '') ? end + 5 : Math.max(end + 4, canvas.height * 0.86);
+					const joined = rows.concat(next.slice(0, length).map(r => ({ ...r, top: boundary, bottom: boundary })));
+					const extracted = extractExamples(joined, i - 1, answers, (from, to, count) => {
+						const boxes = figureBoxes(canvasContext, from, to, count);
+						if (this.debug) console.debug('[Anki Card Link] PDF crop', { page: i, from, to, count, boxes });
+						return boxes.map((box, n) => this.add(cropImage(canvas, box.x, box.y, box.w, box.h), undefined, n ? 100 : box.w / box.h < 1.6 ? 360 : 560));
+					});
+					const useExamples = extracted.some(q => q.figure) ||
+						(extracted.length > 0 && rows.some(row => /^ABC[D-G]*$/u.test(row.text.replace(/\s/gu, ''))));
+					if (this.debug) console.debug('[Anki Card Link] PDF split', { page: i, rows: rows.length, useExamples,
+						continuationRows: length, items: extracted.map(q => ({ options: q.options.length, review: q.review })) });
+					if (useExamples) {
+						this.examples.push(...extracted);
+						if (!renderOnly) next.splice(0, length);
+					}
+					if (renderOnly) this.pageHints.push(rows.map(row => row.text).join('\n'));
+					else texts.push(useExamples ? '' : pageText(canvas, rows, value => this.add(value)));
+					positions.push(rows);
+					canvas.width = canvas.height = 0;
+				};
 				page.cleanup();
-				canvas.width = canvas.height = 0;
 			}
+			pending?.([]);
 			if (renderOnly) return [];
 			const items = parseQuizPages(texts, answers);
 			if (this.examples.length) {

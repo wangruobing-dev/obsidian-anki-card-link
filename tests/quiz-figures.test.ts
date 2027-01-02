@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { extractExamples } from '../src/core/quiz-figures';
+import { continuationLength, extractExamples } from '../src/core/quiz-figures';
 import { formatQuiz, ready } from '../src/core/quiz-import';
 import { recognizeQuiz } from '../src/services/quiz-ai';
 
@@ -41,5 +41,34 @@ describe('illustrated examples', () => {
 			} }, false, config, new AbortController().signal, () => undefined, () =>
 			response([{ page: 1, stem: '原题', options: ['甲', '乙'], figures: [{ field: 'stem', bounds: [10, 20, 500, 200] }] }]));
 		expect(result[0]).toMatchObject({ stem: '原题⟦img:0⟧', review: true });
+	});
+});
+
+describe('illustrated page breaks', () => {
+	const lines = (...values: string[]) => values.map((text, i) => ({ text, top: 50 * i, bottom: 50 * i + 10 }));
+	const page = lines('【例】把图形', '分为两类', '①②③', '④⑤⑥');
+	const next = lines('A. 甲 B. 乙', 'C. 丙 D. 丁', '二、关系', '【例】新题');
+	it('joins just the leading choices and crops both rows of diagrams', () => {
+		const length = continuationLength(page, next);
+		expect(length).toBe(2);
+		const [q] = extractExamples(page.concat(next.slice(0, length)), 0, false, from => {
+			expect(from).toBe(60);
+			return ['⟦img:0⟧'];
+		});
+		expect(q).toMatchObject({ stem: '【例】把图形分为两类⟦img:0⟧', options: ['甲', '乙', '丙', '丁'], review: false });
+		expect(q?.source).toContain('C. 丙 D. 丁');
+		expect(q?.source).not.toContain('关系');
+	});
+	it('preserves the entire stem and available diagram when choices are missing', () => {
+		expect(extractExamples(page, 0, false, () => ['⟦img:0⟧'])[0]).toMatchObject({
+			stem: '【例】把图形分为两类⟦img:0⟧', figure: true, review: true, options: [],
+		});
+	});
+	it('supports partial choices and continued wording and rejects new questions', () => {
+		expect(continuationLength([...page, ...lines('A. 甲 B. 乙')], next.slice(1))).toBe(1);
+		expect(continuationLength(lines('【例】把图形'), [...lines('分为两类'), ...next])).toBe(3);
+		expect(continuationLength(page, [...lines('【例2】下一题'), ...next])).toBe(0);
+		expect(continuationLength(page, next.slice(1))).toBe(0);
+		expect(continuationLength(page, [...lines('二、下一节'), ...next])).toBe(0);
 	});
 });

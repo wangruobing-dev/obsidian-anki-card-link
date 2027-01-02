@@ -208,3 +208,6 @@ Status: automated coverage is available; the following checks in the real Obsidi
 - [ ] `.csv` banks load in UTF-8 and GB18030; legacy `.xls` imports cell data and warns that embedded images require `.xlsx`.
 - [ ] Excel, PDF, DOCX and Markdown files can be mixed in one import; large banks show progress and can be cancelled or retried; output works with merged notes (file-name level-one headings) and separate notes, practice mode withholds answers, and saved notes sync to Anki and support reading-mode masks.
 - [ ] `node scripts/pdf-regression.mjs` reports 15 answered questions for `15道选择题.pdf` and 17 figure-reasoning questions for `理论讲练-判断1.pdf`; `node scripts/word-export-smoke.mjs` after a build finds real `word/media/*` inside the generated DOCX.
+
+- [ ] Review a PDF with split-page text options and multi-row diagrams. Verify the images, option order and absence of printer marks.
+- [ ] Check Discard, New note and Append to current note in the review footer. Verify pending reviews disable both writes, no open note disables append, and append preserves earlier content with a filename heading. Check selection replacement separately.

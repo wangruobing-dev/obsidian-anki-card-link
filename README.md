@@ -36,7 +36,9 @@ Use 2–7 options in A–G order. Mark keys with `Answer: B` and explanations wi
 
 **Excel question banks**: import `.xlsx`, `.xls` (BIFF8) and `.csv` (UTF-8 or GB18030), alone or mixed with PDF, DOCX and Markdown files. Workbooks may contain several worksheets; pick the sheets to import. Headers for number, type, stem, options A–H, answer and explanation are detected automatically across varied header names, column orders, merged cells, blank rows, multi-line text, single-choice, multiple-choice and true/false questions, with options either in separate columns or combined in one cell. When headers are not confident, a column-mapping dialog with a data preview lets you choose columns and the start row. Embedded images are extracted and attached to the question, option or explanation they belong to. Legacy `.xls` files cannot expose embedded images; save as `.xlsx` and import again. Standard sheets are parsed locally and only call AI when needed; large banks are processed in visible batches that can be cancelled and retried. Output uses the same Markdown format, compatible with Anki sync and answer masks. Choose one merged note with file-name level-one headings or separate notes per sheet. In practice mode existing answers are withheld.
 
-Review, edit, split, merge, reorder, remove and reread individual questions. Drag to crop a picture, choose its destination and click **Assign**. Saving resolves tokens such as `⟦img:0⟧` to image references. Source labels appear only in preview. Saving replaces the selection or creates a new note with a numeric suffix on conflict. Closing discards unfinished work.
+Open the destination note before importing files. In the review footer, check the destination and click **New note** or **Append to current note** to write immediately. Appending preserves existing text and adds a level-one heading for each filename without its extension. Append is disabled if no note was open. **Discard** closes the review without saving.
+
+Review, edit, split, merge, reorder, remove and reread individual questions. Drag to crop a picture, choose its destination and click **Assign**. Saving resolves tokens such as `⟦img:0⟧` to image references. Source labels appear only in preview. Selection imports replace the selected text. New notes use a numeric suffix on conflict. Closing discards unfinished work.
 
 ### Optional cloud AI
 
@@ -49,6 +51,8 @@ Below the provider list, **Default chat model** is a native dropdown grouped by 
 The Gemini preset uses the OpenAI-compatible endpoint. The Anthropic preset uses Messages. Gateways can ignore or reject parameters. The image test only checks the sample response. The model and reasoning effort can be overridden for the current import window only; global settings stay unchanged.
 
 Cloud AI is off by default. When enabled, choose a recognition mode before import. Calls and retries may incur charges.
+
+For illustrated PDF examples, the importer checks the next page for consecutive text choices and keeps numbered diagrams together across rows. AI repair includes the original question block and its continuation. Debug logging reports page splits, crop coordinates, request sizes, response status and field counts in the developer console. It omits credentials, question text and image data.
 
 - **Smart** (default with cloud enabled) parses locally and sends unclear or incomplete questions and related images for repair or completion, with up to three retries. Review unsegmented pages manually or choose Full AI.
 - **Full AI** sends the entire selection or document and related images. PDFs include page images and text in batches of four with one optional lookahead page and up to one retry. Even practice mode sends source answer pages. Check counts and answers and crop figures from the original pages as needed.

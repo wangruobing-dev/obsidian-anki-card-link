@@ -2,7 +2,7 @@ import { Modal, Notice, Setting, type App, type MarkdownView, type TFile } from 
 import { isQuizEffort, type AnkiCardLinkSettings, type QuizEffort, type QuizModel, type QuizModelRef, type QuizVendor } from '../types';
 import { blankItem, letter, malformed, parseQuiz, parseQuizPages, quizImages, quizText, ready, type QuizItem } from '../core/quiz-import';
 import { QuizDocument, readDocx, cropImage } from '../services/quiz-document';
-import { captureSelection, planQuizNotes, writeQuiz, type QuizSelection, type QuizNote } from '../services/quiz-save';
+import { captureSelection, planQuizNotes, writeQuiz, type QuizSelection, type QuizAppend, type QuizNote } from '../services/quiz-save';
 import { completeQuiz, quizConfig, recognizeQuiz } from '../services/quiz-ai';
 import { defaultModel, providerOf, resolveModel } from '../services/quiz-vendors';
 import { fillEffortSelect } from './quiz-effort';
@@ -61,11 +61,12 @@ export class QuizModal extends Modal {
 	private readonly zh: boolean;
 	private readonly abort = new AbortController();
 	// Modal.doc is a read-only getter in Obsidian.
-	private quizDocument = new QuizDocument();
+	private quizDocument: QuizDocument;
 	private quizFiles: File[] = [];
 	private entries: QuizBatchEntry[] = [];
 	private failures = new Map<File, string>();
 	private combined = true;
+	private readonly target?: QuizAppend;
 	private noteName = '';
 	private fileProgress = '';
 	private attachments: File[] = [];
@@ -81,11 +82,13 @@ export class QuizModal extends Modal {
 
 	constructor(app: App, private readonly prefs: AnkiCardLinkSettings, view: MarkdownView | null) {
 		super(app);
+		this.quizDocument = new QuizDocument(prefs.debugLogging);
 		this.recognitionMode = prefs.quizAI ? 'smart' : 'local';
 		this.sessionModel = defaultModel(prefs);
 		this.sessionEffort = this.sessionModel?.model.effort ?? 'default';
 		this.zh = prefs.language === 'zh-CN';
 		this.quizSelection = captureSelection(view);
+		if (view?.file) this.target = { view, file: view.file, append: true };
 		this.modalEl.addClass('acl-quiz');
 	}
 
@@ -150,13 +153,14 @@ export class QuizModal extends Modal {
 			info.setText(docs.length > 1 ? docs.length + t(' 份文档', ' documents') : docs[0]?.name ?? (this.quizSelection
 				? t('当前选区 · ', 'Selection · ') + this.quizSelection.text.length : 'PDF · DOCX · TXT · Markdown'));
 			batch.empty();
+			if (!docs.length) return;
 			if (docs.length < 2) return;
 			const list = batch.createEl('details');
 			list.createEl('summary', { text: t('查看文件顺序', 'File order') });
 			const names = list.createEl('ol');
 			for (const doc of docs) names.createEl('li', { text: doc.name });
 			const row = batch.createEl('label', { cls: 'acl-quiz-line' });
-			row.createSpan({ text: t('输出方式', 'Output') });
+			row.createSpan({ text: t('新建笔记时', 'When creating notes') });
 			const output = row.createEl('select', { cls: 'dropdown' });
 			output.createEl('option', { text: t('合并为一篇笔记（按一级标题分组）', 'One note with level-one headings') });
 			output.createEl('option', { text: t('每个文件单独生成笔记', 'One note per file') });
@@ -295,7 +299,7 @@ export class QuizModal extends Modal {
 				} else {
 					await this.loadOne(file);
 					this.entries.push({ file, name: file.name, items: this.items, doc: this.quizDocument, warning: this.error });
-					this.quizDocument = new QuizDocument();
+					this.quizDocument = new QuizDocument(this.prefs.debugLogging);
 				}
 			} catch (error) {
 				this.abort.signal.throwIfAborted();
@@ -382,7 +386,7 @@ export class QuizModal extends Modal {
 			mapping = choice.mapping;
 			startRow = choice.startRow;
 		}
-		const doc = new QuizDocument();
+		const doc = new QuizDocument(this.prefs.debugLogging);
 		const tag = 'Excel ' + (sheetIndex + 1) + '/' + total + ' · ' + sheet.name;
 		let items: QuizItem[];
 		if (this.recognitionMode === 'full') {
@@ -453,7 +457,7 @@ export class QuizModal extends Modal {
 		if (!file && !this.quizSelection) throw Error(this.t('请选择文件或先选中笔记内容。', 'Select text or choose a file.'));
 		this.progress(this.t('正在提取题目…', 'Reading questions…'));
 		this.quizDocument.close();
-		this.quizDocument = new QuizDocument();
+		this.quizDocument = new QuizDocument(this.prefs.debugLogging);
 		const ext = file?.name.split('.').pop()?.toLowerCase();
 		const full = this.recognitionMode === 'full';
 		const config = full ? this.aiConfig() : undefined;
@@ -533,13 +537,14 @@ export class QuizModal extends Modal {
 		this.preview();
 	}
 
-	private async saveNotes(): Promise<void> {
+	private async saveNotes(append?: QuizAppend): Promise<void> {
 		const t = this.t;
 		const batch = this.entries.length > 0;
 		const groups = batch ? this.entries.map(entry => ({
-			name: entry.name, items: entry.items, images: entry.doc.images,
+			file: entry.file, name: entry.name, items: entry.items, images: entry.doc.images,
 		})) : [{ name: this.quizFiles[0]?.name ?? '', items: this.items, images: this.quizDocument.images }];
-		const notes: QuizNote[] = planQuizNotes(groups, this.answers, batch && this.combined ? this.noteName : undefined, this.zh);
+		const destination = append ?? (batch && this.combined ? this.noteName : undefined);
+		const notes: QuizNote[] = planQuizNotes(groups, this.answers, destination, this.zh);
 		if (!this.quizFiles.length && this.quizSelection && notes[0]) notes[0].source = this.quizSelection;
 		let firstFile: TFile | undefined;
 		for (const [i, note] of notes.entries()) {
@@ -603,13 +608,22 @@ export class QuizModal extends Modal {
 		const editor = grid.createDiv();
 		const footer = root.createDiv({ cls: 'acl-quiz-line' });
 		const file = this.quizFiles[0];
-		const destination = this.entries.length
-			? this.combined ? t('合并为 · ', 'Combine into · ') + this.noteName.trim().replace(/\.md$/iu, '') + '.md'
-				: t('分别新建笔记 · ', 'Separate notes · ') + this.entries.length
-			: file ? t('新建笔记 · ', 'Create note · ') + file.name.replace(/\.[^.]+$/u, '.md') : t('将替换原选区', 'Replace selection');
-		footer.createSpan({ cls: 'setting-item-description', text: destination });
+		const target = this.target;
+		const destination = footer.createDiv({ cls: 'acl-quiz-destinations setting-item-description' });
+		if (file) {
+			const name = this.entries.length
+				? this.combined ? this.noteName.trim().replace(/\.md$/iu, '') + '.md' : this.entries.length + t(' 篇笔记', ' notes')
+				: file.name.replace(/\.[^.]+$/u, '.md');
+			destination.createDiv({ text: t('新建 · ', 'New · ') + name });
+			destination.createDiv({ text: target ? t('追加 · ', 'Append · ') + target.file.path
+				: t('如需追加，请先打开目标笔记再运行整理命令。', 'Open a note before starting to enable append.') });
+		} else destination.setText(t('将替换原选区', 'Replace selection'));
 		button(footer, t('放弃', 'Discard'), () => this.close());
-		const save = button(footer, t('确认写入', 'Save'), () => void this.task(() => this.saveNotes()), true);
+		const save = button(footer, file ? t('新建笔记', 'New note') : t('确认写入', 'Save'),
+			() => void this.task(() => this.saveNotes()), !file || !target);
+		const append = file ? button(footer, t('追加到当前笔记末尾', 'Append to current note'), () => {
+			if (target) void this.task(() => this.saveNotes(target));
+		}, !!target) : undefined;
 		const status = editor.createDiv({ cls: 'acl-quiz-status' });
 		const update = () => {
 			let count = this.items.filter(v => !ready(v, this.answers)).length;
@@ -624,6 +638,7 @@ export class QuizModal extends Modal {
 			pending.setText(t('待检查 ', 'Review ') + count);
 			pending.disabled = !count;
 			save.disabled = !!count;
+			if (append) append.disabled = !target || !!count;
 			const tags = [...new Set(q.ai)].map(k => k === 'answer' ? t('AI 答案', 'AI answer') : k === 'explanation' ? t('AI 解析', 'AI explanation') : 'AI OCR');
 			if (q.answer && !q.ai.includes('answer') && !q.editedAnswer) tags.push(t('原文答案', 'Source answer'));
 			status.setText([malformed(q) ? t('需要题干和 2–7 个非空选项', 'Need a stem and 2–7 options') :

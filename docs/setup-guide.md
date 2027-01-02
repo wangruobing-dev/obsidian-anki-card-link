@@ -326,3 +326,7 @@ Synchronization is manual and one-way. It does not delete Anki notes, synchroniz
 ## 11. Optional Feishu publishing
 
 Anki content synchronization remains desktop-only, but **Sync current note to Feishu** is a separate cross-platform command for Windows, macOS, iOS/iPadOS, and Android. Follow the [Feishu setup and permissions guide](feishu-sync.md) to create a custom app, grant the exact scopes, authorize a Drive root folder, configure credentials, and test one-way publishing.
+
+## Review imported questions
+
+Open the destination note before importing files. In the review footer, check the destination and click **New note** or **Append to current note** to write immediately. Appending preserves existing text and adds a level-one heading for each filename without its extension. Append is disabled if no note was open. **Discard** closes the review without saving.

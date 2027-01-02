@@ -19,6 +19,7 @@ const TIMEOUT = Number(args.timeout ?? 540000);
 const DESK = args.desk ?? 'C:/Users/13309/Desktop/15道选择题.pdf';
 const EDGE_PDF = args.edge ?? 'C:/UserFiles/Download/Edge/理论讲练-判断1.pdf';
 const EDGE_EXE = args.browser ?? 'C:/Program Files (x86)/Microsoft/Edge/Application/msedge.exe';
+const expected = Number(args.expected ?? 17);
 const REPORT = args.report ?? 'test-data/pdf-regression-report.json';
 const OUT = path.resolve('node_modules/.cache/acl-pdf-harness');
 const ROOT = process.cwd();
@@ -161,18 +162,24 @@ try {
 	console.log('  check count===15:', report.checks.deskCount15);
 
 	const edgeStarted = Date.now();
-	const edge = await page.evaluate("window.aclRunPdf('/pdf/edge', true)");
-	summarize('理论讲练-判断1.pdf', edge);
+	const edge = await page.evaluate(`window.aclRunPdf('/pdf/edge', false, ${!!args.preview})`);
+	if (edge.preview) {
+		writeFileSync(args.preview, Buffer.from(edge.preview.split(',')[1], 'base64'));
+		delete edge.preview;
+	}
+	summarize(path.basename(EDGE_PDF), edge);
 	console.log(`  【例】编号: ${numbers(edge.items).join(',')}`);
 	console.log(`  OCR/渲染耗时 ${((Date.now() - edgeStarted) / 1000).toFixed(1)}s`);
 	report.edge = edge;
-	report.checks.edgeCount17 = edge.count === 17;
+	report.checks.edgeCount = edge.count === expected;
 	report.checks.edgeAllFigures = edge.count > 0 && edge.figures === edge.count;
+	report.checks.edgeComplete = edge.items.every(q => !q.review && q.stem.includes('⟦img:') &&
+		q.options.length === 4 && q.options.every(v => v.trim()) && !/\.indd/iu.test(q.stem));
 	report.checks.edgeNumbers = numbers(edge.items);
-	console.log('  check count===17:', report.checks.edgeCount17, '| all figures:', report.checks.edgeAllFigures);
+	console.log('  check count===' + expected + ':', report.checks.edgeCount, '| all figures:', report.checks.edgeAllFigures);
 	console.log(`  total ${((Date.now() - started) / 1000).toFixed(1)}s`);
 	page.close();
-	if (!report.checks.deskCount15 || !report.checks.edgeCount17 || !report.checks.edgeAllFigures) exitCode = 1;
+	if (!report.checks.deskCount15 || !report.checks.edgeCount || !report.checks.edgeAllFigures || !report.checks.edgeComplete) exitCode = 1;
 } catch (error) {
 	console.error('PDF regression failed:', error);
 	exitCode = 1;

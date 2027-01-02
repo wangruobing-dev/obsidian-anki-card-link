@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { blankItem } from '../src/core/quiz-import';
-import { planQuizNotes } from '../src/services/quiz-save';
+import { planQuizNotes, writeQuiz, quizSuffix } from '../src/services/quiz-save';
 
 function group(name: string, key: string) {
 	return {
@@ -40,5 +40,45 @@ describe('multiple quiz documents', () => {
 		expect(() => planQuizNotes([first, bad], true, 'test', true)).toThrow('b.md');
 		expect(() => planQuizNotes([first, group('b.md', '')], true, undefined, true)).toThrow('请先完成检查');
 		expect(() => planQuizNotes([first], true, ' .md', true)).toThrow('请填写');
+	});
+});
+
+describe('append to current note', () => {
+	it('keeps the existing text and avoids repeated separators', () => {
+		expect(quizSuffix('', '# 第一份')).toBe('# 第一份\n');
+		expect(quizSuffix('旧题', '# 第二份')).toBe('\n\n---\n\n# 第二份\n');
+		expect(quizSuffix('旧题\n\n---\n', '# 第二份')).toBe('\n# 第二份\n');
+	});
+	it.each(['source', 'preview'])('appends once with the filename in %s mode', async mode => {
+		let content = '原笔记';
+		const file = { path: '复习/判断.md' };
+		const view = { file, getMode: () => mode, editor: {
+			getValue: () => content,
+			offsetToPos: (offset: number) => ({ line: 0, ch: offset }),
+			replaceRange: (text: string, pos: { ch: number }) => {
+				expect(pos.ch).toBe(content.length);
+				content += text;
+			},
+		} };
+		const app = { vault: {
+			getAbstractFileByPath: () => file,
+			process: (target: unknown, change: (old: string) => string) => {
+				expect(target).toBe(file);
+				content = change(content);
+				return Promise.resolve(content);
+			},
+		} };
+		const input = { ...group('理论讲练-判断2.pdf', 'A'), images: [{ url: '', link: '![[图.png]]' }] };
+		// @ts-expect-error Minimal Obsidian view and file doubles.
+		const [note] = planQuizNotes([input], false, { view, file, append: true }, true);
+		if (!note) throw Error('missing note');
+		content += '补充';
+		// @ts-expect-error Minimal vault double.
+		const save = () => writeQuiz(app, note, new AbortController().signal, true);
+		await save();
+		expect(content).toBe('原笔记补充\n\n---\n\n# 理论讲练-判断2\n\n1、题目![[图.png]]【】\n- 甲\n- 乙\n\n【解析】\n');
+		view.file = { path: '另一篇.md' };
+		await expect(save()).rejects.toThrow('目标笔记已切换');
+		expect(content.match(/# 理论讲练/gu)).toHaveLength(1);
 	});
 });

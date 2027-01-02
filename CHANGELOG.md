@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.12.0 - 2027-01-02
+
+- Create a new note or append imported questions directly from the review footer. Each appended file starts with a level-one filename heading.
+- Join illustrated PDF examples with text choices on the next page, keep multi-row figures intact and remove printing artifacts.
+- Include segmented PDF source text in AI repair, explain missing options and log diagnostic metadata without question text or credentials.
+
 ## 1.11.0 - 2026-12-31
 
 - Organize multiple-choice questions from a selection or from PDF, DOCX, TXT and Markdown files, with Smart, Full AI and Local only recognition, bundled English and Simplified Chinese OCR, figure-reasoning cropping, multi-file preview editing, per-item retry, and combined or separate notes.
