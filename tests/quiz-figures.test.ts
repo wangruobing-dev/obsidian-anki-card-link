@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { continuationLength, extractExamples } from '../src/core/quiz-figures';
 import { formatQuiz, ready } from '../src/core/quiz-import';
-import { recognizeQuiz } from '../src/services/quiz-ai';
+import { applyQuizResponse, completeQuiz, recognizeQuiz } from '../src/services/quiz-ai';
 
 const rows = ['课程内容', '【例1】看图', 'A B C D', '讲解', '【例】分组', '①②③④⑤⑥', 'A. 甲 B. 乙', 'C. 丙 D. 丁']
 	.map((text, n) => ({ text, top: n * 100, bottom: n * 100 + 15 }));
@@ -70,5 +70,51 @@ describe('illustrated page breaks', () => {
 		expect(continuationLength(page, [...lines('【例2】下一题'), ...next])).toBe(0);
 		expect(continuationLength(page, next.slice(1))).toBe(0);
 		expect(continuationLength(page, [...lines('二、下一节'), ...next])).toBe(0);
+	});
+});
+
+describe('text-first image recognition', () => {
+	const images = [0, 1].map(id => ({ url: 'data:image/png;base64,' + id }));
+	const text = '⟦img:0⟧\n⟦img:1⟧';
+	const row = { stem: '选择最合适的一个填入问号处。好 字 安 ｜ 边 运 ？', options: ['过', '芸', '动', '适'], transcribedImages: [0, 1] };
+	const signal = new AbortController().signal;
+	const progress = () => undefined;
+	it('keeps two original screenshots for review but writes only the grouped characters and choices', async () => {
+		const items = await recognizeQuiz({ images, text, pages: [] }, false, config, signal, progress, req => {
+			expect(req.body).toContain('transcribedImages');
+			return response([row]);
+		});
+		expect(items[0]?.source).toContain(text);
+		expect(formatQuiz(items, false)).toBe(row.stem + '【】\n- 过\n- 芸\n- 动\n- 适\n\n【解析】');
+	});
+	it('transcribes even an already complete illustrated item in smart mode', async () => {
+		const item = { ...extract()[0]!, stem: text, options: row.options, source: text };
+		const result = await completeQuiz(item, false, images, config, signal, progress, '', req => {
+			expect(req.body).toContain('transcribedImages');
+			return Promise.resolve({ status: 200, text: JSON.stringify({ choices: [{ message: { content: JSON.stringify(row) } }] }) });
+		});
+		expect(result).toMatchObject({ stem: row.stem, figure: false, source: text });
+		await completeQuiz({ ...result, review: true }, false, images, config, signal, progress, '', req => {
+			expect(req.body).toContain('data:image/png;base64,0');
+			expect(req.body).toContain('data:image/png;base64,1');
+			return Promise.resolve({ status: 200, text: JSON.stringify({ choices: [{ message: { content: JSON.stringify(row) } }] }) });
+		}, () => Promise.resolve());
+		expect(() => applyQuizResponse(item, { ...row, transcribedImages: [0] }, false, true)).toThrow('AI images');
+		expect(() => applyQuizResponse(item, { ...row, transcribedImages: [0, 1, 2] }, false, true)).toThrow('AI images');
+	});
+	it('retains only the diagram crop and keeps the original for review', async () => {
+		const items = await recognizeQuiz({ images, text, pages: [], cropImage: async (id, bounds, option) => {
+			expect([id, bounds, option]).toEqual([1, [0, 20, 800, 400], false]);
+			return '⟦img:2⟧';
+		} }, false, config, signal, progress, () => response([{ ...row, stem: '观察⟦img:1⟧', transcribedImages: [0],
+			crops: [{ id: 1, field: 'stem', bounds: [0, 20, 800, 400] }] }]));
+		expect(items[0]).toMatchObject({ stem: '观察⟦img:2⟧', review: true });
+		expect(items[0]?.source).toContain('⟦img:1⟧');
+	});
+	it('replaces PDF text options individually without overriding a real diagram', async () => {
+		const examples = extract().slice(0, 1);
+		const items = await recognizeQuiz({ images: [], text: '', pages: [images[0]!.url], examples },
+			false, config, signal, progress, () => response([{ ...row, page: 1, exampleId: 1, transcribedImages: [1, 2, 3, 4] }]));
+		expect(items[0]).toMatchObject({ stem: examples[0]?.stem, options: row.options, figure: true });
 	});
 });

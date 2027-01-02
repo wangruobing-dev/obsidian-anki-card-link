@@ -2,6 +2,11 @@
 
 Complete this checklist before publishing the next version. Record the Obsidian, Anki, AnkiConnect, AnkiDroid, and AnkiMobile versions used.
 
+## Question image recognition
+
+- [ ] Import a text screenshot followed by a boxed character sequence offline. Verify the groups and options, compare them with the originals and confirm that saved text has no redundant image links.
+- [ ] In Smart and Full AI, check a mixed screenshot, a complete illustrated question and a PDF with graphic options. Verify that necessary diagrams survive and review proposed crops.
+
 ## Cloze note regions and editor commands
 
 - [ ] One `---` marker separates valid Cloze content above and below it into two cards spanning blank lines, headings, lists, quotes, tables, formulas, Wiki images, and fenced code.

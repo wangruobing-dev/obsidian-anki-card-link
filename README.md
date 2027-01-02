@@ -54,7 +54,9 @@ Cloud AI is off by default. When enabled, choose a recognition mode before impor
 
 For illustrated PDF examples, the importer checks the next page for consecutive text choices and keeps numbered diagrams together across rows. AI repair includes the original question block and its continuation. Debug logging reports page splits, crop coordinates, request sizes, response status and field counts in the developer console. It omits credentials, question text and image data.
 
-- **Smart** (default with cloud enabled) parses locally and sends unclear or incomplete questions and related images for repair or completion, with up to three retries. Review unsegmented pages manually or choose Full AI.
+Image recognition prefers editable text for instructions, ordinary characters, groups and options. Keep diagrams and significant visual layout. Check local OCR proposals and AI crops against the originals before saving.
+
+- **Smart** (default with cloud enabled) parses locally and sends illustrated, unclear or incomplete questions and related images for repair or completion, with up to three retries. Review unsegmented pages manually or choose Full AI.
 - **Full AI** sends the entire selection or document and related images. PDFs include page images and text in batches of four with one optional lookahead page and up to one retry. Even practice mode sends source answer pages. Check counts and answers and crop figures from the original pages as needed.
 - **Local only** uses bundled CMaps, text parsing and OCR without cloud calls. Complete missing answers manually.
 

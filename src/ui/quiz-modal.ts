@@ -231,7 +231,7 @@ export class QuizModal extends Modal {
 			detail.setText(this.recognitionMode === 'full'
 				? t('将发送全部 PDF 页面和文字，或完整选区、文档及关联图片。每批 4 页，可能附下一页。调用和重试可能收费。', 'Sends all PDF pages and text, or the entire selection or document and images. Four pages per batch plus possible overlap. Charges may apply.')
 				: this.recognitionMode === 'smart'
-					? t('先在本地识别，仅将异常题目、需补答的题目及相关图片交给 AI，可能收费。', 'Local first. Unclear questions or missing answers and related images may be sent to AI at a cost.')
+					? t('先在本地识别，将含图、异常或需补答的题目及相关图片交给 AI，优先转成文字，可能收费。', 'Local first. Illustrated, unclear or incomplete questions and related images go to AI for text-first recognition. Charges may apply.')
 					: t('不调用云端 AI。使用本地解析和 OCR，缺项需手动补齐。可在插件设置中启用云端模式。', 'Local parsing and OCR only. Complete missing fields manually. Enable cloud modes in settings.'));
 		};
 		mode.onchange = renderMode;
@@ -397,7 +397,7 @@ export class QuizModal extends Modal {
 				const index = Math.max(0, Math.min(image.row, lines.length - 1));
 				lines[index] = ((lines[index] ?? '') + ' ' + token).trim();
 			}
-			items = await recognizeQuiz({ pages: [], images: doc.images, text: lines.join('\n') }, this.answers, config, this.abort.signal,
+			items = await recognizeQuiz({ pages: [], images: doc.images, cropImage: doc.cropSource, text: lines.join('\n') }, this.answers, config, this.abort.signal,
 				(batch, all, attempt) => this.progress(tag + ' · AI ' + batch + '/' + all + (attempt ? t(' · 重试', ' · Retry') : '')));
 		} else {
 			this.progress(tag + ' · ' + t('本地解析中…', 'Local parsing…'));
@@ -405,12 +405,13 @@ export class QuizModal extends Modal {
 			items = parseSheetItems(sheet, mapping, { answers: this.answers, addImage: url => doc.add(url), startRow });
 		}
 		if (!items.length) throw Error(t('未识别到题目', 'No questions found'));
+		if (this.recognitionMode === 'local') await doc.transcribeImages(items, this.answers, this.abort.signal);
 		if (this.recognitionMode === 'smart') {
 			this.quizDocument = doc;
 			this.items = items;
 			for (const [i, item] of items.entries()) {
 				this.abort.signal.throwIfAborted();
-				if (ready(item, this.answers) || item.manualOnly) continue;
+				if (!this.needsAI(item)) continue;
 				this.index = i;
 				try {
 					await this.ai(item);
@@ -478,14 +479,15 @@ export class QuizModal extends Modal {
 		}
 		if (config) {
 			const { pages, images, pageHints } = this.quizDocument;
-			this.items = await recognizeQuiz({ pages, images, text, pageHints, examples: this.quizDocument.examples,
+			this.items = await recognizeQuiz({ pages, images, text, pageHints, cropImage: this.quizDocument.cropSource, examples: this.quizDocument.examples,
 				crop: (page, box, option) => this.quizDocument.cropPageRegion(page, box, option) }, this.answers, config, this.abort.signal,
 				(batch, total, attempt) => this.progress('AI · ' + batch + ' / ' + total + (attempt ? this.t(' · 重试', ' · Retry') : '')));
 		}
+		if (this.recognitionMode === 'local') await this.quizDocument.transcribeImages(this.items, this.answers, this.abort.signal);
 		if (!this.items.length) throw Error(this.t('本地未能分题，请检查文字或改用全程 AI 识别。', 'No local questions detected. Check the source or try Full AI.'));
 		for (const [index, item] of this.items.entries()) {
 			this.abort.signal.throwIfAborted();
-			if (this.recognitionMode !== 'smart' || ready(item, this.answers) || item.manualOnly) continue;
+			if (this.recognitionMode !== 'smart' || !this.needsAI(item)) continue;
 			this.index = index;
 			try {
 				await this.ai(item);
@@ -508,12 +510,17 @@ export class QuizModal extends Modal {
 		return config;
 	}
 
+	private needsAI(item: QuizItem): boolean {
+		return !item.manualOnly && (!ready(item, this.answers) || quizImages(quizText(item)).length > 0);
+	}
+
 	private async ai(item: QuizItem): Promise<void> {
 		const config = this.aiConfig();
 		const index = this.index;
-		if (ready(item, this.answers)) return;
+		if (!this.needsAI(item)) return;
 		const result = await completeQuiz(item, this.answers, this.quizDocument.images, config, this.abort.signal,
-			attempt => this.progress('AI · ' + (index + 1) + ' / ' + this.items.length + (attempt ? ' · ' + this.t('重试 ', 'Retry ') + attempt + '/3' : '')));
+			attempt => this.progress('AI · ' + (index + 1) + ' / ' + this.items.length + (attempt ? ' · ' + this.t('重试 ', 'Retry ') + attempt + '/3' : '')),
+			'', undefined, undefined, this.quizDocument.cropSource);
 		this.items[index] = result;
 	}
 

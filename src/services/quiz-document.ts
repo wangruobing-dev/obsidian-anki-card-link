@@ -3,7 +3,7 @@ import { unzipSync } from 'fflate';
 import { loadPdfJs, type App } from 'obsidian';
 import type { PDFDocumentProxy, PDFPageProxy } from 'pdfjs-dist';
 import { createWorker, OEM, PSM, type Worker } from 'tesseract.js';
-import { parseQuizPages, type QuizItem } from '../core/quiz-import';
+import { parseQuiz, malformed, quizImages, quizText, parseQuizPages, type QuizItem } from '../core/quiz-import';
 
 declare const ACL_OCR_WORKER: string;
 declare const ACL_OCR_DATA: { code: string; data: string }[];
@@ -84,7 +84,7 @@ export function cropImage(source: HTMLImageElement | HTMLCanvasElement, x: numbe
 	return canvas.toDataURL('image/png');
 }
 
-interface Row { x: number; top: number; bottom: number; text: string; weak?: boolean }
+interface Row { x: number; top: number; bottom: number; text: string; weak?: boolean; confidence?: number }
 
 async function textRows(page: PDFPageProxy, scale: number): Promise<Row[]> {
 	const viewport = page.getViewport({ scale });
@@ -169,6 +169,68 @@ function bodyRows(rows: Row[], height: number): Row[] {
 	});
 }
 
+interface Cell { x: number; y: number; size: number }
+
+// Detect two rows of light square cells separated by dark rules. Do not
+// flatten arbitrary diagrams, matrices or multi-row layouts into sequences.
+function characterGrid(image: HTMLImageElement) {
+	const w = image.naturalWidth, h = image.naturalHeight;
+	if (w < h || h < 60 || w * h > 4000000) return;
+	const canvas = createEl('canvas');
+	canvas.width = w;
+	canvas.height = h;
+	const ctx = canvas.getContext('2d');
+	if (!ctx) return;
+	ctx.drawImage(image, 0, 0);
+	const pixels = ctx.getImageData(0, 0, w, h).data;
+	const light = (x: number, y: number) => {
+		const i = (y * w + x) * 4;
+		return (pixels[i + 3] ?? 0) > 150 && (pixels[i] ?? 0) > 180;
+	};
+	const runs = (length: number, test: (i: number) => boolean) => {
+		const result: number[][] = [];
+		let start = -1;
+		for (let i = 0; i <= length; i++) {
+			if (i < length && test(i)) {
+				if (start < 0) start = i;
+			} else if (start >= 0) {
+				if (i - start > 15) result.push([start, i]);
+				start = -1;
+			}
+		}
+		return result;
+	};
+	const rows = runs(h, y => {
+		let count = 0;
+		for (let x = 0; x < w; x++) if (light(x, y)) count++;
+		return count > w * 0.24;
+	});
+	if (rows.length !== 2) return;
+	const [top, bottom] = rows.map(([a = 0, b = 0]) => runs(w, x => {
+		let count = 0;
+		for (let y = a; y < b; y++) if (light(x, y)) count++;
+		return count > (b - a) * 0.15;
+	}).map(([l = 0, r = 0]) => ({ x: (l + r) / 2, y: (a + b) / 2, size: r - l }))
+		.filter(cell => Math.abs(cell.size / (b - a) - 1) < 0.12));
+	if (!top || !bottom || top.length < 3 || top.length > 12 || bottom.length < 2 || bottom.length > 7) return;
+	const breaks = top.flatMap((c, i) => c.x - (top[i - 1]?.x ?? c.x) > c.size * 1.15 ? [i] : []);
+	return { top, bottom, breaks };
+}
+
+function joinCells(image: HTMLImageElement, cells: Cell[], ratio: number) {
+	const canvas = createEl('canvas');
+	const width = Math.round(108 * ratio / 4) * 4;
+	canvas.width = width * cells.length;
+	canvas.height = 96;
+	const ctx = canvas.getContext('2d');
+	if (!ctx) throw Error('Canvas unavailable');
+	cells.forEach(({ x, y, size }, i) => {
+		const w = Math.round(size * ratio / 4) * 4, h = Math.round(size * 0.225) * 4;
+		ctx.drawImage(image, Math.floor(x - w / 2), Math.floor(y - h / 2), w, h, i * width, 0, width, 96);
+	});
+	return canvas.toDataURL();
+}
+
 export class QuizDocument {
 	constructor(private readonly debug = false) {}
 
@@ -221,9 +283,84 @@ export class QuizDocument {
 		}
 		const { data } = await this.worker.recognize(url, {}, { blocks: true });
 		return (data.blocks ?? []).flatMap(block => block.paragraphs.flatMap(p => p.lines.map(line => ({
-			x: line.bbox.x0, top: line.bbox.y0, bottom: line.bbox.y1, weak: line.confidence < 60,
+			x: line.bbox.x0, top: line.bbox.y0, bottom: line.bbox.y1, weak: line.confidence < 60, confidence: line.confidence,
 			text: line.text.trim().replace(/(\p{Script=Han}) +(?=\p{Script=Han})/gu, '$1'),
 		}))));
+	}
+
+	// Offline OCR proposals always require confirmation against the original.
+	async transcribeImages(items: QuizItem[], answers: boolean, signal: AbortSignal) {
+		try {
+			for (const item of items) {
+				for (const id of quizImages(quizText(item))) {
+					signal.throwIfAborted();
+					const url = this.images[id]?.url;
+					if (!url) continue;
+					const token = '⟦img:' + id + '⟧';
+					try {
+						const rows = await this.recognize(url);
+						const image = createEl('img');
+						image.src = url;
+						await image.decode();
+						const line = rows[0];
+						let text = '';
+						if (line && rows.length === 1 && (line.confidence ?? 0) >= 75 &&
+							line.bottom - line.top >= image.naturalHeight * 0.32 &&
+							/^[\p{L}\p{N} ，。？！、（）()：,.!?-]+$/u.test(line.text)) {
+							text = line.text.replace(/\s+([，。])/gu, '$1').replace(/([，。])\s+/gu, '$1');
+						} else if (!item.options.length && item.stem.includes(token)) {
+							const grid = await this.readGrid(image);
+							if (grid) {
+								text = grid.stem;
+								item.options = grid.options;
+							} else if (rows.length >= 3 && rows.every(r => (r.confidence ?? 0) >= 80)) {
+								const parsed = parseQuiz(rows.map(r => r.text).join('\n'), answers);
+								const q = parsed[0];
+								if (parsed.length === 1 && q && !malformed(q) && !/[⟦⟧<>[\]]/u.test(quizText(q))) {
+									text = q.stem;
+									item.options = q.options;
+									item.answer ||= q.answer;
+									item.explanation ||= q.explanation;
+								}
+							}
+						}
+						if (!text) continue;
+						if (!item.source.includes(token)) item.source += '\n' + token;
+						item.stem = item.stem.replaceAll(token, text);
+						item.options = item.options.map(v => v.replaceAll(token, text));
+						item.explanation = item.explanation.replaceAll(token, text);
+						item.review = true;
+					} catch {
+						signal.throwIfAborted();
+						item.review = true;
+					}
+				}
+			}
+		} finally {
+			this.releaseWorker();
+		}
+	}
+
+	private async readGrid(image: HTMLImageElement) {
+		const worker = this.worker;
+		if (!worker) return;
+		const grid = characterGrid(image);
+		if (!grid) return;
+		try {
+			await worker.setParameters({ tessedit_pageseg_mode: PSM.RAW_LINE });
+			const read = async (cells: Cell[], ratio: number) => {
+				const { data } = await worker.recognize(joinCells(image, cells, ratio));
+				const text = data.text.replace(/\s/gu, '');
+				return data.confidence >= 70 && text.length === cells.length ? text : '';
+			};
+			const stem = await read(grid.top, 0.6);
+			if (!/^\p{Script=Han}+[?？]$/u.test(stem)) return;
+			const options = await read(grid.bottom, 2 / 3);
+			if (!/^\p{Script=Han}+$/u.test(options)) return;
+			return { stem: [...stem].map((v, i) => (grid.breaks.includes(i) ? '｜ ' : '') + v).join(' '), options: [...options] };
+		} finally {
+			await worker.setParameters({ tessedit_pageseg_mode: PSM.AUTO });
+		}
 	}
 
 	async pdf(bytes: Uint8Array, answers: boolean, progress: (message: string) => void, renderOnly = false): Promise<QuizItem[]> {
@@ -327,7 +464,13 @@ export class QuizDocument {
 	}
 
 	async cropPageRegion(page: number, bounds: number[], option: boolean): Promise<string> {
-		const url = this.pages[page];
+		return this.cropRegion(this.pages[page], bounds, option);
+	}
+
+	cropSource = (id: number, bounds: number[], option: boolean) =>
+		this.cropRegion(this.images[id]?.url, bounds, option);
+
+	private async cropRegion(url: string | undefined, bounds: number[], option: boolean): Promise<string> {
 		const [left, top, right, bottom] = bounds;
 		if (!url || left === undefined || top === undefined || right === undefined || bottom === undefined ||
 			left < 0 || top < 0 || right > 1000 || bottom > 1000 || right - left < 5 || bottom - top < 5) throw Error('Invalid region');

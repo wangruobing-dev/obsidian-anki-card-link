@@ -8,6 +8,7 @@ export interface QuizItem {
 	region?: string;
 	manualOnly?: boolean;
 	figure?: boolean;
+	transcribedImages?: number[];
 	editedAnswer?: boolean;
 	review: boolean;
 	ai: string[];

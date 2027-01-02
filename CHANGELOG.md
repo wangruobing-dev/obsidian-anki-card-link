@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.12.1 - 2027-01-02
+
+- Turn readable question images into editable text while retaining diagrams and meaningful layouts. Original images remain available during review.
+- Smart mode now sends illustrated questions for recognition even when all choices are present. Local mode can read boxed Chinese character sequences offline and flags the result for review.
+
 ## 1.12.0 - 2027-01-02
 
 - Create a new note or append imported questions directly from the review footer. Each appended file starts with a level-one filename heading.
